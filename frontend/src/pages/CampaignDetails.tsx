@@ -86,9 +86,9 @@ const CampaignDetails: React.FC = () => {
         <div className="details-main">
           <h3>About this campaign</h3>
           <p>This campaign is recorded transparently on the Ethereum blockchain. Every donation is completely traceable and immutable.</p>
-          <div style={{marginTop: '2rem', padding: '1rem', background: 'rgba(30, 41, 59, 0.5)', border: '1px solid var(--border)', borderRadius: '8px'}}>
+          <div style={{marginTop: '2rem', padding: '1rem', background: 'var(--surface-light)', border: '1px solid var(--border)', borderRadius: '8px'}}>
             <h4>Blockchain Verification</h4>
-            <ul style={{listStylePosition: 'inside', marginTop: '1rem', color: 'var(--text-muted)'}}>
+            <ul style={{listStylePosition: 'inside', marginTop: '1rem', color: 'var(--text-main)'}}>
               <li><strong>Smart Contract:</strong> {activeContract?.target as string}</li>
               <li><strong>Campaign ID:</strong> {campaign.id}</li>
               <li><strong>Status:</strong> {campaign.active ? 'Accepting Donations' : 'Closed'}</li>

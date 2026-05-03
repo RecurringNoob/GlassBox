@@ -83,4 +83,30 @@ export class CampaignService {
     const tx = await contract.executeProposal(proposalId);
     return await tx.wait();
   }
+
+  /**
+   * Deposit stake as an NGO
+   */
+  static async depositStake(amountInEth: string) {
+    const amountInWei = ethers.parseEther(amountInEth);
+    const tx = await contract.depositStake({ value: amountInWei });
+    return await tx.wait();
+  }
+
+  /**
+   * Challenge a proposal
+   */
+  static async challengeProposal(proposalId: number, amountInEth: string) {
+    const amountInWei = ethers.parseEther(amountInEth);
+    const tx = await contract.challengeProposal(proposalId, { value: amountInWei });
+    return await tx.wait();
+  }
+
+  /**
+   * Vote on a proposal
+   */
+  static async vote(proposalId: number, support: boolean) {
+    const tx = await contract.vote(proposalId, support);
+    return await tx.wait();
+  }
 }

@@ -95,4 +95,46 @@ router.post('/execute', async (req, res) => {
   }
 });
 
+// POST /stake
+router.post('/stake', async (req, res) => {
+  try {
+    const { amount } = req.body;
+    if (!amount) return res.status(400).json({ success: false, error: 'amount (in ETH) is required' });
+    
+    const receipt = await CampaignService.depositStake(amount);
+    res.status(200).json({ success: true, transactionHash: receipt.hash });
+  } catch (error: any) {
+    console.error('Error depositing stake:', error);
+    res.status(500).json({ success: false, error: error.shortMessage || error.message || 'Failed to deposit stake' });
+  }
+});
+
+// POST /challenge
+router.post('/challenge', async (req, res) => {
+  try {
+    const { proposalId, amount } = req.body;
+    if (proposalId === undefined || !amount) return res.status(400).json({ success: false, error: 'proposalId and amount (in ETH) are required' });
+    
+    const receipt = await CampaignService.challengeProposal(Number(proposalId), amount);
+    res.status(200).json({ success: true, transactionHash: receipt.hash });
+  } catch (error: any) {
+    console.error('Error challenging proposal:', error);
+    res.status(500).json({ success: false, error: error.shortMessage || error.message || 'Failed to challenge proposal' });
+  }
+});
+
+// POST /vote
+router.post('/vote', async (req, res) => {
+  try {
+    const { proposalId, support } = req.body;
+    if (proposalId === undefined || support === undefined) return res.status(400).json({ success: false, error: 'proposalId and support (boolean) are required' });
+    
+    const receipt = await CampaignService.vote(Number(proposalId), Boolean(support));
+    res.status(200).json({ success: true, transactionHash: receipt.hash });
+  } catch (error: any) {
+    console.error('Error voting:', error);
+    res.status(500).json({ success: false, error: error.shortMessage || error.message || 'Failed to vote' });
+  }
+});
+
 export default router;

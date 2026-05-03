@@ -5,6 +5,7 @@ import Home from './pages/Home';
 import CampaignList from './pages/CampaignList';
 import CampaignDetails from './pages/CampaignDetails';
 import CreateCampaign from './pages/CreateCampaign';
+import Admin from './pages/Admin';
 import './pages/CampaignDetails.css';
 
 const App: React.FC = () => {
@@ -18,6 +19,7 @@ const App: React.FC = () => {
             <Route path="/campaigns" element={<CampaignList />} />
             <Route path="/campaigns/:id" element={<CampaignDetails />} />
             <Route path="/create" element={<CreateCampaign />} />
+            <Route path="/admin" element={<Admin />} />
           </Routes>
         </main>
       </div>

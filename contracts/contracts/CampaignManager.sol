@@ -169,7 +169,7 @@ contract CampaignManager {
         stakes[msg.sender] -= requiredStake;
 
         uint256 proposalId = proposals.length;
-        uint256 deadline = block.timestamp + 3 days;
+        uint256 deadline = block.timestamp + 5 minutes;
 
         Proposal storage newProposal = proposals.push();
         newProposal.campaignId = _campaignId;

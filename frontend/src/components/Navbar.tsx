@@ -16,6 +16,7 @@ const Navbar: React.FC = () => {
         <Link to="/" className="nav-link">Home</Link>
         <Link to="/campaigns" className="nav-link">Campaigns</Link>
         <Link to="/create" className="nav-link">Start Campaign</Link>
+        <Link to="/admin" className="nav-link">DAO Admin</Link>
         
         {account ? (
           <span className="btn btn-outline" style={{ cursor: 'default' }}>

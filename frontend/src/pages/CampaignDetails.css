@@ -26,7 +26,7 @@
 }
 
 .details-sidebar {
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--surface-light);
   padding: 1.5rem;
   border-radius: 8px;
   border: 1px solid var(--border);
@@ -70,7 +70,7 @@
 .donation-input:focus {
   outline: none;
   border-color: var(--primary);
-  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
 }
 
 @media (max-width: 768px) {

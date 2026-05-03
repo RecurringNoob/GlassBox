@@ -1,4 +1,4 @@
-export const CONTRACT_ADDRESS = "0xD7A85fbEe21aEa056D45242efA5e096fAe49B143";
+export const CONTRACT_ADDRESS = import.meta.env.VITE_CONTRACT_ADDRESS || "";
 
 export const campaignManagerABI = [
   "function createCampaign(string _title, uint256 _goal) external",

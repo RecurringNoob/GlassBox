@@ -22,6 +22,9 @@ export const campaignManagerABI = [
   "function createProposal(uint256 _campaignId, uint256 _amount, string memory _proofCID) external",
   "function getProposal(uint256 _proposalId) external view returns (uint256 campaignId, uint256 amount, string memory proofCID, uint256 yesVotes, uint256 noVotes, uint256 deadline, bool executed)",
   "function executeProposal(uint256 _proposalId) external",
+  "function depositStake() external payable",
+  "function challengeProposal(uint256 _proposalId) external payable",
+  "function vote(uint256 _proposalId, bool _support) external",
   "event CampaignCreated(uint256 indexed campaignId, address indexed ngo, string title, uint256 goal)",
   "event DonationReceived(uint256 indexed campaignId, address indexed donor, uint256 amount)"
 ];
