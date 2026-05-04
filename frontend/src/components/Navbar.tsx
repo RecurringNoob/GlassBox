@@ -10,7 +10,7 @@ const Navbar: React.FC = () => {
   return (
     <nav className="navbar">
       <Link to="/" className="navbar-brand">
-        GiveChain
+        GlassBox
       </Link>
       <div className="nav-links">
         <Link to="/" className="nav-link">Home</Link>

@@ -267,8 +267,11 @@ contract CampaignManager {
         
         require(!proposal.executed, "Proposal has already been executed");
         require(!proposal.challenged, "Proposal already challenged");
-        // Within challenge window (e.g., first 1 day)
-        require(block.timestamp <= proposal.deadline - 2 days, "Challenge window closed");
+        
+        // For our 5-minute testing environment, the challenge window is the first 3 minutes.
+        // (If deadline is 5 mins away, deadline - 2 mins gives us a 3 min window)
+        require(block.timestamp <= proposal.deadline - 2 minutes, "Challenge window closed");
+        
         require(msg.value > 0, "Challenger must stake ETH");
 
         proposal.challenged = true;

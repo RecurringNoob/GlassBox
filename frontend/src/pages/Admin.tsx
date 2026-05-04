@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
+import { useWeb3 } from '../context/Web3Context';
+import { ethers } from 'ethers';
 import './Admin.css';
 
-const API_BASE = 'http://localhost:3001';
-
 const Admin: React.FC = () => {
+  const { contract, account } = useWeb3();
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -25,23 +26,51 @@ const Admin: React.FC = () => {
 
   const [execPropId, setExecPropId] = useState('');
 
-  const handleApiCall = async (endpoint: string, payload: any) => {
+  // View Proposal states
+  const [viewPropId, setViewPropId] = useState('');
+  const [propInfo, setPropInfo] = useState<any>(null);
+
+  const executeTx = async (action: () => Promise<any>, successMsg: string) => {
+    if (!contract || !account) {
+      setMessage("Error: Please connect your MetaMask wallet first.");
+      return;
+    }
     setLoading(true);
     setMessage('');
     try {
-      const res = await fetch(`${API_BASE}${endpoint}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (data.success) {
-        setMessage(`Success! Tx Hash: ${data.transactionHash}`);
-      } else {
-        setMessage(`Error: ${data.error}`);
-      }
+      const tx = await action();
+      setMessage(`Waiting for confirmation... Tx Hash: ${tx.hash.substring(0, 15)}...`);
+      await tx.wait();
+      setMessage(`Success: ${successMsg}`);
     } catch (err: any) {
-      setMessage(`Request failed: ${err.message}`);
+      console.error(err);
+      setMessage(`Error: ${err.reason || err.shortMessage || err.message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleViewProposal = async () => {
+    if (!contract) return setMessage("Error: Please connect wallet.");
+    setLoading(true);
+    setMessage('');
+    try {
+      // Use the auto-generated proposals getter to access the challenged boolean
+      const data = await contract.proposals(Number(viewPropId));
+      setPropInfo({
+        campaignId: data.campaignId.toString(),
+        amount: ethers.formatEther(data.amount),
+        yesVotes: data.yesVotes.toString(),
+        noVotes: data.noVotes.toString(),
+        deadline: new Date(Number(data.deadline) * 1000).toLocaleString(),
+        executed: data.executed,
+        proofCID: data.proofCID,
+        challenged: data.challenged
+      });
+      setMessage("Proposal info fetched successfully!");
+    } catch (err: any) {
+      setPropInfo(null);
+      setMessage(`Error: ${err.reason || err.message}`);
     } finally {
       setLoading(false);
     }
@@ -50,8 +79,8 @@ const Admin: React.FC = () => {
   return (
     <div className="fade-in admin-container">
       <div className="admin-header">
-        <h1>Admin & DAO Dashboard</h1>
-        <p className="text-muted">Interact with backend APIs for advanced smart contract features.</p>
+        <h1>DAO Governance Dashboard</h1>
+        <p className="text-muted">Interact directly with the smart contract using your MetaMask wallet.</p>
         
         {message && (
           <div className={`admin-message ${message.startsWith('Error') ? 'error' : 'success'}`}>
@@ -64,57 +93,84 @@ const Admin: React.FC = () => {
         {/* 1. Create Campaign */}
         <div className="card admin-card">
           <h3>1. Create Campaign</h3>
-          <p className="text-muted">Create a new charity initiative.</p>
+          <p className="text-muted">Register a new charity (Your wallet becomes the NGO).</p>
           <input type="text" placeholder="Campaign Title" value={campaignTitle} onChange={e => setCampaignTitle(e.target.value)} className="admin-input" />
           <input type="number" placeholder="Goal (ETH)" value={campaignGoal} onChange={e => setCampaignGoal(e.target.value)} className="admin-input" />
-          <button className="btn btn-primary full-width-btn" disabled={loading} onClick={() => handleApiCall('/campaign', { title: campaignTitle, goal: campaignGoal })}>Create Campaign</button>
+          <button className="btn btn-primary full-width-btn" disabled={loading} 
+            onClick={() => executeTx(() => contract!.createCampaign(campaignTitle, ethers.parseEther(campaignGoal.toString())), "Campaign Created!")}>
+            Create Campaign
+          </button>
         </div>
 
-        {/* 2. Deposit Stake */}
+        {/* 2. Check Proposal Status */}
         <div className="card admin-card">
-          <h3>2. Deposit Stake</h3>
-          <p className="text-muted">Lock ETH to back future proposals.</p>
-          <input type="number" placeholder="Amount (ETH)" value={stakeAmount} onChange={e => setStakeAmount(e.target.value)} className="admin-input" />
-          <button className="btn btn-primary full-width-btn" disabled={loading} onClick={() => handleApiCall('/stake', { amount: stakeAmount })}>Deposit Stake</button>
+          <h3>2. Check Proposal Status</h3>
+          <p className="text-muted">Anyone: See vote counts and deadline.</p>
+          <div style={{display: 'flex', gap: '0.5rem'}}>
+            <input type="number" placeholder="Proposal ID" value={viewPropId} onChange={e => setViewPropId(e.target.value)} className="admin-input" style={{flex: 1}} />
+            <button className="btn btn-primary" disabled={loading} onClick={handleViewProposal}>View</button>
+          </div>
+          {propInfo && (
+            <div style={{marginTop: '1rem', padding: '0.8rem', background: 'var(--surface-light)', borderRadius: '6px', fontSize: '0.9rem', color: 'var(--text-main)'}}>
+              <div><strong>Amount:</strong> {propInfo.amount} ETH</div>
+              <div style={{display: 'flex', gap: '1rem', marginTop: '0.5rem'}}>
+                <span style={{color: '#10b981'}}><strong>YES:</strong> {propInfo.yesVotes}</span>
+                <span style={{color: '#ef4444'}}><strong>NO:</strong> {propInfo.noVotes}</span>
+              </div>
+              <div style={{marginTop: '0.5rem'}}><strong>Deadline:</strong> {propInfo.deadline}</div>
+              <div style={{marginTop: '0.5rem'}}>
+                <strong>Proof:</strong>{' '}
+                <a href={`https://ipfs.io/ipfs/${propInfo.proofCID}`} target="_blank" rel="noopener noreferrer" style={{color: 'var(--primary)', textDecoration: 'underline'}}>
+                  {propInfo.proofCID.length > 20 ? `${propInfo.proofCID.substring(0, 20)}...` : propInfo.proofCID}
+                </a>
+              </div>
+              <div style={{marginTop: '0.5rem'}}><strong>Status:</strong> {propInfo.executed ? "Executed" : "Pending"}</div>
+              
+              {propInfo.challenged && (
+                <div style={{marginTop: '0.8rem', padding: '0.5rem', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', border: '1px solid #ef4444', borderRadius: '4px', fontWeight: 'bold', textAlign: 'center'}}>
+                  ⚠️ THIS PROPOSAL HAS BEEN CHALLENGED!
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* 3. Create Proposal */}
-        <div className="card admin-card">
-          <h3>3. Create Proposal</h3>
-          <p className="text-muted">Request funds (Requires 10% stake).</p>
-          <input type="number" placeholder="Campaign ID" value={propCampaignId} onChange={e => setPropCampaignId(e.target.value)} className="admin-input" />
-          <input type="number" placeholder="Amount (ETH)" value={propAmount} onChange={e => setPropAmount(e.target.value)} className="admin-input" />
-          <input type="text" placeholder="Proof CID (IPFS)" value={propCID} onChange={e => setPropCID(e.target.value)} className="admin-input" />
-          <button className="btn btn-primary full-width-btn" disabled={loading} onClick={() => handleApiCall('/proposal', { campaignId: Number(propCampaignId), amount: propAmount, proofCID: propCID })}>Create Proposal</button>
-        </div>
-
-        {/* 4. Vote */}
+        {/* 3. Vote */}
         <div className="card admin-card">
           <h3>4. Vote on Proposal</h3>
-          <p className="text-muted">Quadratic voting for donors.</p>
+          <p className="text-muted">Donors: Use your Quadratic Voting power.</p>
           <input type="number" placeholder="Proposal ID" value={votePropId} onChange={e => setVotePropId(e.target.value)} className="admin-input" />
           <select value={voteSupport ? 'yes' : 'no'} onChange={e => setVoteSupport(e.target.value === 'yes')} className="admin-input">
             <option value="yes">Vote YES</option>
             <option value="no">Vote NO</option>
           </select>
-          <button className="btn btn-primary full-width-btn" disabled={loading} onClick={() => handleApiCall('/vote', { proposalId: Number(votePropId), support: voteSupport })}>Cast Vote</button>
+          <button className="btn btn-primary full-width-btn" disabled={loading} 
+            onClick={() => executeTx(() => contract!.vote(Number(votePropId), voteSupport), "Vote Cast Successfully!")}>
+            Cast Vote
+          </button>
         </div>
 
         {/* 5. Challenge */}
         <div className="card admin-card">
           <h3>5. Challenge Proposal</h3>
-          <p className="text-muted">Stake ETH to challenge (first 24h).</p>
+          <p className="text-muted">Anyone: Stake ETH to flag a suspicious proposal.</p>
           <input type="number" placeholder="Proposal ID" value={challengePropId} onChange={e => setChallengePropId(e.target.value)} className="admin-input" />
           <input type="number" placeholder="Stake Amount (ETH)" value={challengeAmount} onChange={e => setChallengeAmount(e.target.value)} className="admin-input" />
-          <button className="btn btn-primary full-width-btn" disabled={loading} onClick={() => handleApiCall('/challenge', { proposalId: Number(challengePropId), amount: challengeAmount })}>Challenge</button>
+          <button className="btn btn-primary full-width-btn" disabled={loading} 
+            onClick={() => executeTx(() => contract!.challengeProposal(Number(challengePropId), { value: ethers.parseEther(challengeAmount.toString()) }), "Proposal Challenged!")}>
+            Challenge Proposal
+          </button>
         </div>
 
         {/* 6. Execute */}
         <div className="card admin-card">
           <h3>6. Execute Proposal</h3>
-          <p className="text-muted">Execute after 3-day deadline.</p>
+          <p className="text-muted">Anyone: Finalize the vote after the deadline.</p>
           <input type="number" placeholder="Proposal ID" value={execPropId} onChange={e => setExecPropId(e.target.value)} className="admin-input" />
-          <button className="btn btn-primary full-width-btn" disabled={loading} onClick={() => handleApiCall('/execute', { proposalId: Number(execPropId) })}>Execute</button>
+          <button className="btn btn-primary full-width-btn" disabled={loading} 
+            onClick={() => executeTx(() => contract!.executeProposal(Number(execPropId)), "Proposal Executed!")}>
+            Execute Proposal
+          </button>
         </div>
       </div>
     </div>

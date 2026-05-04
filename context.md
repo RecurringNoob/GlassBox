@@ -1,6 +1,6 @@
-# 🌍 GiveChain: Transparent Charity DAO System - Context & Architecture
+# 🌍 GlassBox: Transparent Charity DAO System - Context & Architecture
 
-GiveChain is a decentralized, blockchain-powered charity platform designed to solve the fundamental problem of trust in philanthropy. By utilizing Ethereum smart contracts, DAO-based governance, and a staking/slashing mechanism, it ensures that funds are only released to NGOs when the donors collectively agree that the funds will be used appropriately.
+GlassBox is a decentralized, blockchain-powered charity platform designed to solve the fundamental problem of trust in philanthropy. By utilizing Ethereum smart contracts, DAO-based governance, and a staking/slashing mechanism, it ensures that funds are only released to NGOs when the donors collectively agree that the funds will be used appropriately.
 
 ---
 
@@ -25,7 +25,7 @@ This is the baseline, lightweight version of the charity platform. It handles th
 *   **Auto-Completion**: It automatically tracks `campaign.raised`. If the raised amount hits the goal, the campaign's `isComplete` flag is automatically toggled to `true`.
 
 #### B. `contracts/CampaignManager.sol` (The Advanced DAO Contract)
-This is the core monolithic smart contract currently driving the GiveChain application. It introduces advanced decentralized governance and economic game theory.
+This is the core monolithic smart contract currently driving the GlassBox application. It introduces advanced decentralized governance and economic game theory.
 *   **Campaign Management**: Allows NGOs to create fundraising campaigns (`createCampaign`) and tracks real-time donations (`donate`). Crucially, it maps `userDonations` to track exactly who donated to what.
 *   **DAO Proposals**: NGOs cannot freely withdraw funds. They must lock a financial stake (`depositStake`) and submit a formal proposal (`createProposal`).
 *   **Quadratic Voting**: Prevents "whales" (wealthy donors) from hijacking votes by taking the square root of their donation amount to calculate voting power (`vote` and `sqrt` helper).
@@ -87,3 +87,98 @@ The user-facing portal featuring a modern, professional light-theme UI.
 3.  **Start a Campaign**: Use "Create Campaign" to launch your charity drive.
 4.  **Withdraw Funds**: Once you raise money, you cannot touch it. You must use "Create Proposal" to ask your donors for permission, providing an IPFS CID link to your expense receipts.
 5.  **Finalize**: Once the voting period ends (and Quorum is met), click "Execute Proposal". If your donors trusted you and voted Yes, the requested ETH + your original locked stake arrives in your wallet immediately! If they voted No, your stake is slashed.
+
+---
+
+## 5. Implementation
+
+### 5.1 Smart Contract Implementation
+The core decentralized logic of GlassBox resides in `CampaignManager.sol`. This monolithic contract is responsible for handling funds, calculating quadratic voting power, and enforcing the economic game theory that secures the DAO.
+
+**Key Security Choices:**
+*   **Checks-Effects-Interactions:** State variables (like `proposal.executed = true`) are updated *before* any ETH is transferred, effectively preventing Re-entrancy attacks.
+*   **Time-Locking:** Proposals are time-locked, ensuring donors have a guaranteed window to audit IPFS proofs and cast votes before funds can move.
+
+#### `createProposal`
+This function enforces that NGOs have "skin in the game" by requiring a 10% collateral stake before they can request a withdrawal.
+```solidity
+function createProposal(uint256 _campaignId, uint256 _amount, string memory _proofCID) external {
+    // Security: Enforce 10% collateral stake to prevent spam
+    uint256 requiredStake = _amount / 10;
+    require(stakes[msg.sender] >= requiredStake, "Insufficient stake");
+    stakes[msg.sender] -= requiredStake;
+
+    uint256 deadline = block.timestamp + 3 days; // Time-lock
+    
+    // ... Initialization of Proposal struct
+}
+```
+
+#### `vote` & `sqrt` (Quadratic Voting)
+To prevent "whales" (wealthy donors) from hijacking the governance system, GlassBox utilizes Quadratic Voting. Voting power is calculated as the square root of the donated amount, mathematically diluting the power of massive single donations.
+```solidity
+function vote(uint256 _proposalId, bool _support) external {
+    require(block.timestamp < proposal.deadline, "Voting period has ended");
+    uint256 donationAmount = userDonations[proposal.campaignId][msg.sender];
+    require(donationAmount > 0, "Only donors can vote");
+
+    // Calculate quadratic voting power and apply absolute cap
+    uint256 votingPower = sqrt(donationAmount);
+    if (votingPower > 10) votingPower = 10;
+
+    if (_support) proposal.yesVotes += votingPower;
+    else proposal.noVotes += votingPower;
+}
+
+// Internal Babylonian method for integer square roots
+function sqrt(uint256 y) internal pure returns (uint256 z) {
+    if (y > 3) {
+        z = y;
+        uint256 x = y / 2 + 1;
+        while (x < z) {
+            z = x;
+            x = (y / x + x) / 2;
+        }
+    } else if (y != 0) {
+        z = 1;
+    }
+}
+```
+
+#### `executeProposal`
+Acts as the final judge. If the quorum is met and the deadline has passed, it executes the transfer or triggers the slashing mechanism.
+```solidity
+function executeProposal(uint256 _proposalId) external {
+    require(block.timestamp >= proposal.deadline, "Voting period active");
+    require(!proposal.executed, "Already executed");
+    
+    proposal.executed = true; // State change before transfer (Security)
+    
+    if (proposal.yesVotes > proposal.noVotes) {
+        // Approve: Transfer funds to NGO and return their stake
+    } else if (proposal.challenged) {
+        // Slashing: Reward challenger with the NGO's locked stake
+    }
+}
+```
+
+### 5.2 Backend Implementation
+While the frontend interacts directly with the blockchain for write-operations (to maintain pure decentralization), an Express.js Node backend is utilized to provide high-speed, read-heavy abstractions and data caching.
+
+*   **REST API Architecture:** Express routes handle incoming HTTP requests from the frontend, ensuring the client isn't bogged down by heavy RPC blockchain queries.
+*   **`campaignService.ts`:** This abstraction layer wraps `ethers.js` logic. Instead of the frontend looping through massive blockchain arrays, this service efficiently queries the blockchain, formats the raw BigInt data into human-readable JSON, and serves it to the frontend.
+*   **Private Key Signer:** The backend relies on a `.env` injected `PRIVATE_KEY` to instantiate a server-side `ethers.Wallet`. While user transactions are signed securely in the browser via MetaMask, this backend wallet acts as an administrative signer capable of running automated background indexing or scheduled cron-jobs without user intervention.
+
+### 5.3 Frontend Implementation
+The user interface is built with React and TypeScript, focusing heavily on a seamless Web3 user experience.
+
+*   **Web3Context & MetaMask Integration:** A global React Context (`Web3Context.tsx`) manages the `ethers.BrowserProvider`. It handles the lifecycle of the user's connection, automatically prompts MetaMask for signatures, listens for network/account changes, and exposes an instantiated `contract` object to all child components.
+*   **Donor-Facing Campaign Pages (`CampaignDetails.tsx`):** Designed for transparency. This page displays real-time donation progress, verifiable smart contract addresses, and allows donors to instantly transfer ETH. Crucially, it features a dynamic "NGO Control Panel" that mathematically hides itself from normal users, rendering only if the connected MetaMask wallet perfectly matches the wallet of the campaign's creator.
+*   **DAO Admin Dashboard (`Admin.tsx`):** The decentralized governance portal. Here, users can query active proposals, review IPFS proof links (flagged dynamically if challenged), cast their quadratic votes, and trigger the final execution of proposals.
+
+### 5.4 Deployment
+The deployment pipeline guarantees environment parity between local testing and the live blockchain.
+
+*   **Smart Contract Deployment:** The Solidity contracts were compiled using `solc ^0.8.28` and deployed to the **Ethereum Sepolia Testnet** using Remix/Hardhat. 
+*   **Contract Verification:** Following deployment, the contract bytecode was verified on Etherscan, allowing anyone to publicly audit the exact source code running on the blockchain.
+*   **Environment Configuration:** The system relies on strict environment variable management. The Sepolia contract address is injected dynamically via a `VITE_CONTRACT_ADDRESS` variable in the frontend `.env` file. This architecture ensures the codebase can instantly swap between a local Hardhat node and the live Mainnet simply by swapping the environment string, requiring zero hardcoded changes.
