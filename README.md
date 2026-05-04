@@ -2,6 +2,7 @@
 
 GlassBox is a full-stack, blockchain-powered platform designed to solve the fundamental problem of trust in philanthropy. By utilizing Ethereum smart contracts, DAO-based governance, and a staking/slashing mechanism, it ensures that funds are only released to NGOs when donors collectively agree that the funds will be used appropriately.
 
+Video Link : https://drive.google.com/drive/folders/1qjV8kRrae4tEqNblGp6nY7PhD96WJtif?usp=sharing
 ## ✨ Key Features
 
 *   **Transparent Crowdfunding**: Anyone can launch a campaign. Donors send ETH directly to an immutable smart contract.
