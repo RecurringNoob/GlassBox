@@ -16,3 +16,8 @@ yarn-error.log*
 
 # OS
 .DS_Store
+
+# Foundry
+out/
+broadcast/
+lib/
