@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Checks every relative link and #anchor in the repository's Markdown files.
 //   node tools/check-links.mjs
+// Checks Markdown links, #anchors and <img src> paths.
 // External (http/https/mailto) links are not fetched: they need the network and are flaky in CI.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -57,6 +58,16 @@ for (const file of walk(root)) {
     }
     if (hash && dest.endsWith('.md') && !anchorsOf(dest).has(decodeURIComponent(hash))) {
       console.error(`✗ ${rel}: missing anchor -> ${target}`);
+      errors++;
+    }
+  }
+  // Images written as HTML (needed for side-by-side layouts): <img src="...">
+  for (const m of text.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g)) {
+    const target = m[1];
+    if (/^(https?:|data:)/.test(target)) continue;
+    links++;
+    if (!fs.existsSync(path.resolve(path.dirname(file), decodeURIComponent(target)))) {
+      console.error(`✗ ${rel}: broken image -> ${target}`);
       errors++;
     }
   }

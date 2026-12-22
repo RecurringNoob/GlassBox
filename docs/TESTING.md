@@ -89,6 +89,8 @@ whole suite. A mutant is **killed** if any test fails, and **survives** if every
 
 All 17 are killed. The "caught by" column names one test that fails for that mutant.
 
+![Terminal output of tools/mutation_test.py: all 17 mutants killed, 0 survived](images/mutation-testing.png)
+
 | # | The bug re-introduced | Caught by (example) |
 |---|---|---|
 | 1 | withdrawn funds not subtracted from what's available (the original rug-pull) | `test_cannotWithdrawSameFundsTwice` |
@@ -128,6 +130,8 @@ Two real gaps in this project's own tests, both now fixed:
    cycle. After adding it, the balance invariant **alone** kills mutants 2, 3 and 4.
 
 ## Coverage
+
+![Terminal output: forge test --summary and forge coverage, with 100 percent coverage](images/tests-and-coverage.png)
 
 `forge coverage --no-match-coverage "test|script|lib"` reports **100 %** of lines, statements, branches and functions of
 `CampaignManager.sol`. Treat that as a floor, not a result: the original contract also reported ~93 % line coverage while

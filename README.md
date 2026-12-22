@@ -76,6 +76,24 @@ sequenceDiagram
 
 Ties are rejections. Details and diagrams: [Architecture](docs/ARCHITECTURE.md).
 
+### 📸 In the app
+
+**Campaign list.** Every campaign with the amount raised and progress toward its goal.
+
+![Active campaigns page: three campaign cards, each with the amount raised, the goal and a progress bar](docs/images/campaigns.png)
+
+**Campaign page.** Public totals and a donation form for everyone, plus the NGO control panel for the campaign's owner
+(shown just after the NGO filed a 5 ETH withdrawal request).
+
+![Campaign page for "Clean Water Initiative": 14 ETH raised of a 20 ETH goal, the on-chain contract address, and the NGO control panel with Deposit Stake, Request Withdrawal and Close Campaign](docs/images/campaign-ngo-panel.png)
+
+**Governance dashboard.** A challenged proposal with its quadratic-vote tally (YES 5.0 vs NO 1.0), and the vote, challenge,
+execute and withdraw-collateral actions.
+
+![DAO governance dashboard: proposal status showing 5 ETH requested, YES 5.0 against NO 1.0, a pending status and a red warning that the proposal has been challenged](docs/images/admin-dashboard.png)
+
+<sub>Real screenshots of the app running against a local Anvil chain with seeded demo data. Every number shown is read from the contract.</sub>
+
 ## 🧮 A worked example
 
 *"Clean Water" has raised 14 ETH from three donors. The NGO, Aqua, has staked 1 ETH.*
@@ -110,6 +128,12 @@ rug-pull that let one NGO drain other campaigns' donations ([full review](docs/S
 | **65,536** random calls per invariant in CI | checking `contract balance == everything owed` |
 | **28** backend tests | including "this server has no write routes" |
 | **4** CI jobs | contracts, frontend, backend, and a check that the ABIs and generated docs match the compiled contract |
+
+<p align="center">
+  <img src="docs/images/mutation-testing.png" width="80%" alt="Terminal: a mutation-testing run in which all 17 re-introduced bugs are killed by the test suite">
+</p>
+
+<sub>More terminal output (test summary and coverage) is in [Testing](docs/TESTING.md#coverage).</sub>
 
 ## 🚀 Quick start
 
