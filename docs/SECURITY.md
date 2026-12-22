@@ -1,22 +1,45 @@
 # Security review
 
-`CampaignManager.sol` holds donors' ETH, so it was reviewed adversarially. This document records what was
+`CampaignManager.sol` holds donors' ETH, so it was reviewed adversarially. This document records the threat model, what was
 found, how each issue was **proven** (not just suspected), how it was fixed, and what is still out of scope.
 
 > **Status:** self-reviewed with tests, fuzzing, invariants and mutation testing. It has **not** had an
 > independent audit and must not be used with real funds.
 
+## Threat model
+
+**Assets.** Donors' ETH held by the contract; NGO collateral; challenger stakes.
+
+**Actors and what each may try.**
+
+| Actor | Goal | Examples considered |
+|---|---|---|
+| Malicious NGO | take funds it hasn't earned | withdraw its pool repeatedly, drain other campaigns, vote for itself, pay itself via many wallets, refuse ETH to block settlement, re-enter during payout |
+| Malicious donor | swing a vote | donate after a proposal exists, split one donation across wallets |
+| Malicious challenger | grief or profit | 1-wei challenges to block the slot, a contract that rejects ETH |
+| Anyone | break accounting | call functions in odd orders, at boundary times, with extreme values |
+
+**Trusted:** the EVM and Solidity compiler. **Not trusted:** every caller, including the NGO and the donors.
+
+**Out of scope:** the content behind an IPFS proof CID (nothing on-chain can verify it), real-world identity of NGOs, front-running
+by block builders, and key management of users' wallets.
+
 ## Method
 
-1. **Exploit first.** Each suspected issue was written as an executable test against the *original* contract and
-   had to pass (i.e. the exploit worked) before any fix was written.
+1. **Exploit first.** Each suspected issue was written as an executable test against the *original* contract and had to pass
+   (i.e. the exploit worked) before any fix was written.
 2. **Fix, then invert.** Each exploit became a regression test asserting the safe behaviour.
-3. **Invariants.** A stateful fuzz test (`test/Invariants.t.sol`) fires random sequences of donations, proposals,
-   votes, challenges, executions, withdrawals and time jumps, and after every call checks that
-   `contract balance == everything owed to anyone`. That one equality catches insolvency *and* ETH stranded forever.
-4. **Mutation testing.** Every original bug was re-introduced into the fixed contract one at a time; the suite
-   must fail for each. All 9 mutants were caught, including all three "stranded funds" mutants by the invariant test
-   alone, which shows the fuzzer really reaches those states.
+3. **Invariants.** A stateful fuzz test ([`Invariants.t.sol`](../contracts/test/Invariants.t.sol)) fires random sequences of
+   donations, proposals, votes, challenges, executions, withdrawals and time jumps, and after every call checks that
+   `contract balance == everything owed to anyone`. That single equality catches both insolvency and ETH stranded forever. A
+   *guided* handler action assembles complete settlement cycles on purpose, because purely random calls rarely reach them.
+4. **Mutation testing.** Known bugs are re-introduced into the fixed contract one at a time
+   ([`tools/mutation_test.py`](../tools/mutation_test.py)); the suite must fail for each. **All 17 mutants are killed**: the
+   original bugs plus boundary-condition mutants (`<` vs `<=` on deadlines, ties, the exact quorum).
+
+Mutation testing also found two gaps in the project's own tests, now fixed: the exact-quorum boundary was untested, and the
+invariant fuzzer initially did not reach "challenged proposal gets approved" or "unchallenged proposal gets rejected", so
+those stranded-funds mutants were being caught only by unit tests. Details in [Testing](./TESTING.md#what-mutation-testing-found).
 
 ## Findings (all in the original contract, all fixed)
 

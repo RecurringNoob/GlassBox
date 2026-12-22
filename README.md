@@ -1,98 +1,170 @@
-# GlassBox: Decentralized Charity DAO
+<div align="center">
+
+# 🌍 GlassBox
+
+### Charity donations that can't be spent without the donors' approval
+
+A blockchain-based charity DAO: NGOs must justify every withdrawal with proof, donors vote with
+quadratic voting, and dishonest NGOs lose the collateral they locked.
 
 [![CI](https://github.com/RecurringNoob/GlassBox/actions/workflows/ci.yml/badge.svg)](https://github.com/RecurringNoob/GlassBox/actions/workflows/ci.yml)
+![Solidity](https://img.shields.io/badge/Solidity-0.8.28-363636?logo=solidity)
+![Foundry](https://img.shields.io/badge/tested%20with-Foundry-orange)
+![License](https://img.shields.io/badge/license-MIT-blue)
 
-Donors give ETH to a smart contract, and **NGOs cannot withdraw it without the donors' approval**. To get paid, an NGO
-files a proposal with IPFS proof (receipts, quotes). Donors vote with quadratic voting, anyone can challenge a suspicious
-proposal by staking ETH, and dishonest NGOs lose the collateral they locked.
+[Quick start](#-quick-start) ·
+[How it works](#-how-it-works) ·
+[Worked example](#-a-worked-example) ·
+[Docs](#-documentation) ·
+[Security](docs/SECURITY.md) ·
+[📹 Demo video](https://drive.google.com/drive/folders/1qjV8kRrae4tEqNblGp6nY7PhD96WJtif?usp=sharing)
 
-📹 [Demo video](https://drive.google.com/drive/folders/1qjV8kRrae4tEqNblGp6nY7PhD96WJtif?usp=sharing) ·
-🏗 [Architecture](docs/ARCHITECTURE.md) ·
-🔒 [Security review](docs/SECURITY.md) ·
-📚 [Literature review](docs/Literature_Review.md)
+</div>
 
-## How it works
+---
 
-- **Transparent crowdfunding.** Anyone can launch a campaign; donations go straight to the contract and are tracked per donor.
-- **Withdrawals need a vote.** An NGO requests an amount and locks **10 % collateral**; that amount is reserved so it can't be
-  requested twice.
-- **Quadratic voting.** Donors who gave *before* the proposal vote once. Power is `sqrt(donation)`, capped: 1 ETH = 1 vote,
-  4 ETH = 2, 100 ETH = 10 (cap). This limits whales; it does **not** stop Sybil splitting (see [limitations](docs/SECURITY.md#known-limitations-and-trust-assumptions)).
-- **Challenge and slash.** Within the challenge window anyone can stake against a proposal. If it is rejected, the NGO's
-  collateral is slashed to the challenger. If it passes, the challenger's stake goes to the NGO. Every outcome distributes
-  every wei (no stranded funds).
+## 💡 The problem
+
+Donors rarely know where their money goes. Once a charity holds the funds, the only safeguard is trust.
+
+GlassBox moves the money into a smart contract instead. **The NGO never holds the donations.** To withdraw, it files a
+proposal with IPFS proof (receipts, quotes) and locks 10 % collateral. The people who donated decide whether it is paid.
+
+## ✨ Key features
+
+- **Transparent crowdfunding.** Anyone can launch a campaign. Donations go straight to the contract and are tracked per donor.
+- **Withdrawals need a vote.** An NGO requests an amount; that amount is *reserved* so it can't be requested twice.
+- **Quadratic voting.** A donor's power is `sqrt(donation)`, capped: 1 ETH = 1 vote, 4 ETH = 2, 100 ETH = 10 (the cap). Large
+  donors count for more, but not proportionally more.
+- **Staking and slashing.** NGOs lock 10 % collateral per proposal. If donors reject a proposal the collateral is slashed.
+- **Open challenges.** Anyone can stake against a suspicious proposal; if donors reject it, the challenger wins the slashed collateral.
+- **No stranded funds.** Every outcome pays out every wei, and a hostile recipient can't block settlement.
+
+## 🔍 How it works
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor D as Donors
+    actor N as NGO
+    actor C as Challenger
+    participant G as GlassBox contract
+
+    D->>G: donate(campaign)
+    N->>G: depositStake()
+    N->>G: createProposal(amount, proofCID)
+    Note over G: locks 10% collateral and reserves the amount
+    opt within the challenge window
+        C->>G: challengeProposal() with a matching stake
+    end
+    D->>G: vote(yes or no), power is sqrt of donation
+    Note over G: voting period ends
+    N->>G: executeProposal(), callable by anyone
+    alt approved
+        G-->>N: requested ETH, collateral returned
+    else rejected
+        G-->>C: slashed collateral plus challenger stake
+    end
+```
 
 | Outcome | NGO receives | NGO collateral | Challenger |
 |---|---|---|---|
 | Quorum not met | nothing | returned | refunded |
-| Approved | requested amount | returned | stake forfeited to NGO |
-| Rejected + challenged | nothing | slashed to challenger | collateral + own stake |
-| Rejected, unchallenged | nothing | slashed back into campaign pool | n/a |
+| Approved (yes > no) | requested amount | returned | stake forfeited to the NGO |
+| Rejected, challenged | nothing | slashed, paid to challenger | collateral + own stake |
+| Rejected, unchallenged | nothing | slashed back into the campaign pool | n/a |
 
-## Engineering
+Ties are rejections. Details and diagrams: [Architecture](docs/ARCHITECTURE.md).
 
-The smart contract was reviewed adversarially and **9 vulnerabilities were found and fixed**, including a rug-pull that let an
-NGO drain other campaigns' donations. Each was proven with an executable exploit before being fixed
-([details](docs/SECURITY.md)).
+## 🧮 A worked example
 
-- **55 Solidity tests**: unit, reentrancy, fuzz and **stateful invariant** tests (65,536 random calls in CI) asserting
-  `contract balance == everything owed`. 100 % line / branch / function coverage.
-- **Mutation-tested**: re-introducing each original bug makes the suite fail (9/9 caught).
-- **Read-only backend** (no private key, `GET` only) with validation, TTL caching and 28 tests.
-- **ABI-drift check** in CI so the frontend/backend ABIs can't silently diverge from the compiled contract.
-- **CI** for contracts, frontend (lint + typecheck + build), backend and ABI sync.
+*"Clean Water" has raised 14 ETH from three donors. The NGO, Aqua, has staked 1 ETH.*
 
-## Stack
+| Donor | Donated | Voting power |
+|---|---|---|
+| Alice | 9 ETH | 3 votes |
+| Bob | 4 ETH | 2 votes |
+| Carol | 1 ETH | 1 vote |
+
+Aqua asks for **5 ETH**. The contract locks **0.5 ETH** of its stake and reserves 5 ETH of the pool (9 ETH stays free).
+
+- **If Alice and Bob vote yes and Carol votes no:** yes 5, no 1, and the quorum of 5 is met. The proposal is approved. Aqua
+  receives 5 ETH and its 0.5 ETH collateral is returned.
+- **If Erin first challenges with 0.5 ETH, and Alice and Bob vote no while Carol votes yes:** no 5, yes 1. The proposal is
+  rejected. Aqua receives nothing and loses its 0.5 ETH collateral. Erin gets **1.0 ETH** (her own 0.5 back, plus the 0.5
+  slashed). All 14 ETH are available to donors again.
+
+This walkthrough is not just prose: [`WorkedExample.t.sol`](contracts/test/WorkedExample.t.sol) executes it, so these numbers
+can't drift from the contract.
+
+## 🛡 Engineering highlights
+
+The contract was reviewed adversarially before it was documented. **9 vulnerabilities were found and fixed**, including a
+rug-pull that let one NGO drain other campaigns' donations ([full review](docs/SECURITY.md)).
 
 | | |
 |---|---|
-| Contracts | Solidity 0.8.28, Foundry (tests, fuzzing, deployment) |
-| Frontend | React 19, Vite, TypeScript, ethers v6, MetaMask |
-| Backend | Node, Express 5, TypeScript, ethers v6, vitest |
-| Network | Ethereum Sepolia testnet |
+| **60** Solidity tests | unit, regression, reentrancy, fuzz and stateful invariant tests |
+| **100 %** line / branch / function coverage | on `CampaignManager.sol` (coverage alone proves little; see next row) |
+| **17 / 17** mutants killed | each re-introduced bug makes the suite fail ([how](docs/TESTING.md#mutation-testing)) |
+| **65,536** random calls per invariant in CI | checking `contract balance == everything owed` |
+| **28** backend tests | including "this server has no write routes" |
+| **4** CI jobs | contracts, frontend, backend, and a check that the ABIs and generated docs match the compiled contract |
 
-## Quick start (local chain, no testnet ETH needed)
+## 🚀 Quick start
 
-Prerequisites: Node 22+, [Foundry](https://getfoundry.sh), MetaMask.
+Prerequisites: [Node.js](https://nodejs.org) 22+, [Foundry](https://getfoundry.sh), and MetaMask for the UI.
 
 ```bash
-git clone --recurse-submodules https://github.com/RecurringNoob/GlassBox.git && cd GlassBox
+git clone --recurse-submodules https://github.com/RecurringNoob/GlassBox.git
+cd GlassBox/contracts
+forge test          # runs the full Solidity suite, nothing else to install
+```
 
-# 1. Contracts: test
-cd contracts && forge test
+To run the whole app on a local chain (no testnet ETH needed), follow the
+**[Getting started guide](docs/GETTING_STARTED.md)**. In short:
 
-# 2. Start a local chain and deploy with short demo windows (5 min vote, 3 min challenge window)
-anvil &                                   # prints funded accounts; import one into MetaMask (chain id 31337)
+```bash
+anvil &                                                     # local chain, prints funded test accounts
 VOTING_PERIOD=300 CHALLENGE_WINDOW=180 QUORUM_VOTES=2 \
   forge script script/Deploy.s.sol:Deploy --rpc-url http://127.0.0.1:8545 \
   --mnemonics "test test test test test test test test test test test junk" \
-  --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --broadcast
-# note the printed "CampaignManager deployed at: 0x..."
-
-# 3. Frontend
-cd ../frontend && cp .env.example .env    # set VITE_CONTRACT_ADDRESS
-npm ci && npm run dev                     # http://localhost:5173
-
-# 4. (optional) read-only API
-cd ../backend && cp .env.example .env     # set CONTRACT_ADDRESS and RPC_URL=http://127.0.0.1:8545
-npm ci && npm run dev                     # GET /api/campaigns, /api/proposals, /api/parameters
+  --sender 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --broadcast   # note the printed address
+cd ../frontend && cp .env.example .env && npm ci && npm run dev    # set VITE_CONTRACT_ADDRESS first
 ```
 
-The mnemonic above is Anvil's public development mnemonic. **Never use it, or any key printed by Anvil, on a real network.**
-For Sepolia, deploy from an encrypted keystore (`cast wallet import`); see [`contracts/README.md`](contracts/README.md).
+> The mnemonic above is Anvil's **public** development mnemonic. Never use it on a real network.
 
-## Repository layout
+## 🧰 Tech stack
 
-```
-contracts/   Foundry project: CampaignManager.sol, tests, deploy script
-backend/     Read-only cached API
-frontend/    React dApp
-docs/        Architecture, security review, literature review
-.github/     CI
-```
+| Layer | Technology |
+|---|---|
+| Smart contracts | Solidity 0.8.28, Foundry (tests, fuzzing, invariants, deployment) |
+| Frontend | React 19, Vite, TypeScript, ethers v6, MetaMask |
+| Backend | Node.js, Express 5, TypeScript, ethers v6, Vitest |
+| Network | Ethereum Sepolia testnet (local Anvil chain for development) |
 
-## Status and limitations
+## 📚 Documentation
 
-Portfolio/educational project. It has had a thorough self-review but **no independent audit**; do not use with real funds.
-Quadratic voting is Sybil-vulnerable without an identity layer, NGOs are not identity-verified, and the frontend has no
-automated UI tests. See [docs/SECURITY.md](docs/SECURITY.md).
+| Read this | To learn |
+|---|---|
+| [Getting started](docs/GETTING_STARTED.md) | run everything locally, deploy to Sepolia, troubleshoot |
+| [Architecture](docs/ARCHITECTURE.md) | components, funds flow, proposal lifecycle, trust model |
+| [Contract reference](docs/CONTRACT_REFERENCE.md) | every function, revert message and event (generated from the code) |
+| [Design decisions](docs/DESIGN_DECISIONS.md) | why it works this way, and what the alternatives cost |
+| [Security review](docs/SECURITY.md) | threat model, the 9 findings, known limitations |
+| [Testing](docs/TESTING.md) | how the contract is tested, and how to reproduce the claims above |
+| [Backend API](docs/API.md) | the read-only REST API |
+| [Roadmap](docs/ROADMAP.md) | what is deliberately not built yet |
+| [Literature review](docs/Literature_Review.md) | the research background |
+
+## ⚠️ Status and limitations
+
+A portfolio and educational project. It has had a thorough self-review, but **no independent audit: don't use it with real
+funds.** The most important limitation: quadratic voting is vulnerable to Sybil attacks without an identity layer (one person
+can split a donation across wallets to gain votes). NGOs are not identity-verified, and the UI has no automated tests.
+See [Security](docs/SECURITY.md#known-limitations-and-trust-assumptions).
+
+## 🤝 Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under the [MIT License](LICENSE).

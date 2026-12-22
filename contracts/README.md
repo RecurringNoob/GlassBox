@@ -7,7 +7,7 @@ git submodule update --init      # forge-std (skip if you cloned with --recurse-
 forge build
 forge test                       # 55 tests: unit, reentrancy, fuzz, stateful invariants
 forge coverage --no-match-coverage "test|script|lib"
-FOUNDRY_PROFILE=ci forge test    # 2000 fuzz runs, 512 x 128 invariant sequences
+FOUNDRY_PROFILE=ci forge test    # 2000 fuzz runs, 1024 x 64 invariant sequences
 forge fmt
 ```
 

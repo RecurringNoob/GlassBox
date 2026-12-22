@@ -11,7 +11,6 @@ contract Handler is Test {
     address[] public actors;
 
     uint256 public ghostExecuted;
-    uint256 public ghostApproved;
 
     constructor(CampaignManager _m) {
         m = _m;
@@ -118,6 +117,101 @@ contract Handler is Test {
         try m.withdrawPending() {} catch {}
     }
 
+    // ---- guided cycle: random calls rarely assemble a full settlement, so this does it on purpose ----
+
+    uint256 public ghostApproved;
+    uint256 public ghostRejected;
+    uint256 public ghostExpired;
+    uint256 public ghostChallengedApproved;
+    uint256 public ghostChallengedRejected;
+    uint256 public ghostChallengedExpired;
+
+    /// @dev donations -> proposal -> optional challenge -> votes -> settlement, steered by bits of `mode`:
+    ///      bit0 challenge, bit1 vote yes (else no), bit2 split vote, bit3 nobody votes (quorum miss).
+    function guidedCycle(uint256 campaignSeed, uint256 amtSeed, uint256 mode) external {
+        uint256 n = m.campaignCount();
+        if (n == 0) return;
+        uint256 id = 1 + (campaignSeed % n);
+        (address ngo,,,,) = m.getCampaign(id);
+
+        _everyoneDonates(id, ngo, amtSeed);
+        uint256 pid = _propose(id, ngo, amtSeed);
+        if (pid == type(uint256).max) return;
+
+        bool challenged = mode & 1 != 0 && _challenge(pid, ngo, mode);
+        if (mode & 8 == 0) _everyoneVotes(pid, ngo, mode);
+
+        (,,,,, uint256 deadline,) = m.getProposal(pid);
+        vm.warp(deadline);
+        uint256 withdrawnBefore = m.campaignWithdrawn(id);
+        try m.executeProposal(pid) {}
+        catch {
+            return;
+        }
+        _record(id, pid, withdrawnBefore, challenged);
+    }
+
+    function _everyoneDonates(uint256 id, address ngo, uint256 seed) internal {
+        for (uint256 i; i < actors.length; i++) {
+            if (actors[i] == ngo) continue;
+            uint256 v = bound(uint256(keccak256(abi.encode(seed, i))), 1 ether, 30 ether);
+            vm.prank(actors[i]);
+            try m.donate{value: v}(id) {} catch {}
+        }
+        vm.warp(block.timestamp + 1); // donations must be strictly older than the proposal
+    }
+
+    /// @return pid the new proposal id, or uint256 max if it could not be created
+    function _propose(uint256 id, address ngo, uint256 seed) internal returns (uint256 pid) {
+        uint256 avail = m.availableFunds(id);
+        if (avail < 10) return type(uint256).max;
+        uint256 amt = bound(seed, 10, avail);
+        uint256 need = amt / 10;
+        uint256 have = m.stakes(ngo);
+        if (have < need) {
+            vm.prank(ngo);
+            m.depositStake{value: need - have}();
+        }
+        pid = m.proposalCount();
+        vm.prank(ngo);
+        try m.createProposal(id, amt, "cid") {}
+        catch {
+            return type(uint256).max;
+        }
+    }
+
+    function _challenge(uint256 pid, address ngo, uint256 mode) internal returns (bool ok) {
+        (,,,,,,, uint256 stake,,) = m.proposals(pid);
+        address c = actors[0] == ngo ? actors[1] : actors[0];
+        vm.prank(c);
+        try m.challengeProposal{value: stake + ((mode >> 4) % 1 ether)}(pid) {
+            ok = true;
+        } catch {}
+    }
+
+    function _everyoneVotes(uint256 pid, address ngo, uint256 mode) internal {
+        for (uint256 i; i < actors.length; i++) {
+            if (actors[i] == ngo) continue;
+            bool support = mode & 4 != 0 ? i % 2 == 0 : mode & 2 != 0;
+            vm.prank(actors[i]);
+            try m.vote(pid, support) {} catch {}
+        }
+    }
+
+    function _record(uint256 id, uint256 pid, uint256 withdrawnBefore, bool challenged) internal {
+        (uint256 yes, uint256 no) = m.getVotes(pid);
+        if (m.campaignWithdrawn(id) > withdrawnBefore) {
+            ghostApproved++;
+            if (challenged) ghostChallengedApproved++;
+        } else if (yes + no < m.quorum()) {
+            ghostExpired++;
+            if (challenged) ghostChallengedExpired++;
+        } else {
+            ghostRejected++;
+            if (challenged) ghostChallengedRejected++;
+        }
+    }
+
     function passTime(uint256 secs) external {
         vm.warp(block.timestamp + bound(secs, 0, 4 minutes));
     }
@@ -131,6 +225,17 @@ contract InvariantTests is Test {
         m = new CampaignManager(5 minutes, 3 minutes, 2);
         h = new Handler(m);
         targetContract(address(h));
+    }
+
+    /// Reports which settlement outcomes the fuzzer actually reached (run with -vv to see it).
+    function afterInvariant() public view {
+        console.log("approved / rejected / expired:", h.ghostApproved(), h.ghostRejected(), h.ghostExpired());
+        console.log(
+            "  of which challenged:",
+            h.ghostChallengedApproved(),
+            h.ghostChallengedRejected(),
+            h.ghostChallengedExpired()
+        );
     }
 
     /**

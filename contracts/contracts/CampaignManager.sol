@@ -41,13 +41,13 @@ contract CampaignManager {
 
     // -------------------------------------------------------------- constants
 
-    /// @dev sqrt(1 ether). One whole "vote" is VOTE_SCALE raw units, so a 1 ETH donor has 1 vote.
+    /// @notice sqrt(1 ether). One whole "vote" is VOTE_SCALE raw units, so a 1 ETH donor has 1 vote.
     uint256 public constant VOTE_SCALE = 1e9;
 
-    /// @dev Anti-whale cap. Reached at a 100 ETH donation (sqrt(100 ether) = 10 * VOTE_SCALE).
+    /// @notice Anti-whale cap on one donor's voting power. Reached at a 100 ETH donation (10 whole votes).
     uint256 public constant MAX_VOTING_POWER = 10 * VOTE_SCALE;
 
-    /// @dev Collateral an NGO must lock per proposal: amount / STAKE_DIVISOR (10%).
+    /// @notice Collateral an NGO must lock per proposal is `amount / STAKE_DIVISOR` (10%).
     uint256 public constant STAKE_DIVISOR = 10;
 
     // ------------------------------------------------------ deploy-time config
@@ -63,29 +63,40 @@ contract CampaignManager {
 
     // ---------------------------------------------------------------- storage
 
+    /// @notice Campaign records by id (ids start at 1).
     mapping(uint256 => Campaign) public campaigns;
+
+    /// @notice Number of campaigns created so far; the id of the newest campaign.
     uint256 public campaignCount;
 
-    /// campaignId => donor => total donated (wei)
+    /// @notice Total wei a donor has given to a campaign. Indexed as campaignId => donor.
     mapping(uint256 => mapping(address => uint256)) public userDonations;
 
-    /// campaignId => donor => timestamp of their latest donation (used to stop vote-buying)
+    /// @notice Timestamp of a donor's latest donation to a campaign. Used to stop votes being bought after a proposal exists.
     mapping(uint256 => mapping(address => uint256)) public lastDonationAt;
 
+    /// @notice All withdrawal proposals, indexed by proposal id (ids start at 0).
     Proposal[] public proposals;
 
-    /// NGO collateral that is currently free (not locked in a live proposal)
+    /// @notice An NGO's collateral that is free, i.e. not locked in a live proposal. Withdrawable.
     mapping(address => uint256) public stakes;
 
+    /// @notice The address that challenged a proposal (zero if unchallenged).
     mapping(uint256 => address) public challenger;
+
+    /// @notice Wei the challenger staked on a proposal.
     mapping(uint256 => uint256) public challengerStakes;
 
-    /// Per-campaign pool accounting
-    mapping(uint256 => uint256) public campaignWithdrawn; // paid out to the NGO
-    mapping(uint256 => uint256) public campaignReserved; // earmarked by live proposals
-    mapping(uint256 => uint256) public campaignSlashed; // slashed collateral returned to the pool
+    /// @notice Wei already paid out of a campaign's pool to its NGO.
+    mapping(uint256 => uint256) public campaignWithdrawn;
 
-    /// Payouts whose direct transfer failed (e.g. recipient contract reverts). Pull-pattern fallback.
+    /// @notice Wei earmarked by a campaign's live (unexecuted) proposals.
+    mapping(uint256 => uint256) public campaignReserved;
+
+    /// @notice Slashed NGO collateral that was returned to a campaign's pool.
+    mapping(uint256 => uint256) public campaignSlashed;
+
+    /// @notice Payouts whose direct transfer failed (e.g. the recipient contract reverts); claim with withdrawPending().
     mapping(address => uint256) public pendingWithdrawals;
 
     // ----------------------------------------------------------------- events
@@ -122,11 +133,9 @@ contract CampaignManager {
 
     // -------------------------------------------------------------- campaigns
 
-    /**
-     * @dev Create a new charity campaign.
-     * @param _title The title of the campaign.
-     * @param _goal The fundraising goal in wei.
-     */
+    /// @notice Create a fundraising campaign. The caller becomes its NGO.
+    /// @param _title Human-readable title; must be non-empty.
+    /// @param _goal Fundraising goal in wei; must be > 0. Informational: donations are not capped at the goal.
     function createCampaign(string memory _title, uint256 _goal) external {
         require(bytes(_title).length > 0, "Title cannot be empty");
         require(_goal > 0, "Goal must be greater than 0");
@@ -138,9 +147,8 @@ contract CampaignManager {
         emit CampaignCreated(campaignCount, msg.sender, _title, _goal);
     }
 
-    /**
-     * @dev Donate ETH to a campaign. Donations are what give a wallet voting power on that campaign.
-     */
+    /// @notice Donate ETH to a campaign. Donating gives the sender voting power on that campaign's proposals.
+    /// @param _campaignId Id of an existing, active campaign.
     function donate(uint256 _campaignId) external payable {
         require(_campaignId > 0 && _campaignId <= campaignCount, "Invalid campaign ID");
         require(msg.value > 0, "Donation amount must be greater than 0");
@@ -155,9 +163,9 @@ contract CampaignManager {
         emit DonationReceived(_campaignId, msg.sender, msg.value);
     }
 
-    /**
-     * @dev Stop accepting donations. Raised funds stay in the pool and can still be requested via proposals.
-     */
+    /// @notice Stop accepting donations. Only the campaign's NGO may call this.
+    /// @dev Raised funds stay in the pool and can still be requested through proposals.
+    /// @param _campaignId Id of an existing, active campaign.
     function closeCampaign(uint256 _campaignId) external {
         require(_campaignId > 0 && _campaignId <= campaignCount, "Invalid campaign ID");
         Campaign storage campaign = campaigns[_campaignId];
@@ -168,6 +176,13 @@ contract CampaignManager {
         emit CampaignClosed(_campaignId);
     }
 
+    /// @notice Read a campaign's details.
+    /// @param _campaignId Id of an existing campaign.
+    /// @return ngo Address of the NGO that owns the campaign.
+    /// @return title The campaign title.
+    /// @return goal Fundraising goal in wei.
+    /// @return raised Total wei donated so far.
+    /// @return active False once the NGO has closed the campaign to new donations.
     function getCampaign(uint256 _campaignId)
         external
         view
@@ -178,15 +193,19 @@ contract CampaignManager {
         return (campaign.ngo, campaign.title, campaign.goal, campaign.raised, campaign.active);
     }
 
+    /// @notice Total wei a donor has given to a campaign.
+    /// @param _campaignId Id of an existing campaign.
+    /// @param _user The donor; must not be the zero address.
+    /// @return Total donated by `_user`, in wei.
     function getDonation(uint256 _campaignId, address _user) external view returns (uint256) {
         require(_campaignId > 0 && _campaignId <= campaignCount, "Invalid campaign ID");
         require(_user != address(0), "Invalid user address");
         return userDonations[_campaignId][_user];
     }
 
-    /**
-     * @notice ETH in the campaign's pool that no proposal has claimed yet.
-     */
+    /// @notice Wei in the campaign's pool that no proposal has claimed yet (raised + slashed - withdrawn - reserved).
+    /// @param _campaignId Id of a campaign.
+    /// @return Wei that can still be requested in a new proposal.
     function availableFunds(uint256 _campaignId) public view returns (uint256) {
         return campaigns[_campaignId].raised + campaignSlashed[_campaignId] - campaignWithdrawn[_campaignId]
             - campaignReserved[_campaignId];
@@ -194,14 +213,16 @@ contract CampaignManager {
 
     // ----------------------------------------------------------------- staking
 
-    /// @dev Deposit collateral. Locked per proposal; withdrawable with withdrawStake() when free.
+    /// @notice Deposit ETH as collateral for future proposals. Any address may deposit; NGOs need it to create proposals.
+    /// @dev Collateral is locked per proposal and withdrawable with withdrawStake() when free.
     function depositStake() external payable {
         require(msg.value > 0, "Stake must be greater than 0");
         stakes[msg.sender] += msg.value;
         emit StakeDeposited(msg.sender, msg.value);
     }
 
-    /// @dev Withdraw collateral that is not locked in a live proposal.
+    /// @notice Withdraw collateral that is not locked in a live proposal.
+    /// @param _amount Wei to withdraw; must be > 0 and <= the caller's free stake.
     function withdrawStake(uint256 _amount) external {
         require(_amount > 0, "Amount must be greater than 0");
         require(stakes[msg.sender] >= _amount, "Insufficient free stake");
@@ -213,7 +234,7 @@ contract CampaignManager {
         require(ok, "ETH transfer failed");
     }
 
-    /// @dev Claim payouts that could not be pushed to you during executeProposal().
+    /// @notice Claim payouts that could not be pushed to you during executeProposal().
     function withdrawPending() external {
         uint256 amount = pendingWithdrawals[msg.sender];
         require(amount > 0, "Nothing to withdraw");
@@ -227,11 +248,12 @@ contract CampaignManager {
 
     // --------------------------------------------------------------- proposals
 
-    /**
-     * @dev NGO asks donors for permission to withdraw `_amount` from its campaign pool.
-     *      Locks 10% of `_amount` from the NGO's stake and reserves `_amount` in the pool,
-     *      so concurrent or repeated proposals can never over-commit the campaign's funds.
-     */
+    /// @notice Ask donors for permission to withdraw funds from the campaign pool. Only the campaign's NGO may call this.
+    /// @dev Locks `_amount / STAKE_DIVISOR` of the NGO's stake and reserves `_amount` in the pool, so concurrent or
+    ///      repeated proposals can never over-commit the campaign's funds.
+    /// @param _campaignId Id of the NGO's campaign.
+    /// @param _amount Wei requested; must be <= availableFunds() and large enough that 10% is non-zero.
+    /// @param _proofCID IPFS CID of the supporting documents (receipts, quotes); must be non-empty.
     function createProposal(uint256 _campaignId, uint256 _amount, string memory _proofCID) external {
         require(_campaignId > 0 && _campaignId <= campaignCount, "Invalid campaign ID");
         Campaign storage campaign = campaigns[_campaignId];
@@ -260,10 +282,20 @@ contract CampaignManager {
         emit ProposalCreated(proposalId, _campaignId, _amount);
     }
 
+    /// @notice Number of proposals created so far. Valid proposal ids are 0 to proposalCount() - 1.
     function proposalCount() external view returns (uint256) {
         return proposals.length;
     }
 
+    /// @notice Read a proposal's core fields. Use the public `proposals(id)` getter for collateral, challenge flag and creation time.
+    /// @param _proposalId Id of an existing proposal.
+    /// @return campaignId Campaign the funds would come from.
+    /// @return amount Wei requested.
+    /// @return proofCID IPFS CID of the NGO's supporting documents.
+    /// @return yesVotes Voting power in favour, in raw units (VOTE_SCALE = 1 whole vote).
+    /// @return noVotes Voting power against, in raw units.
+    /// @return deadline Unix time at which voting ends.
+    /// @return executed True once the proposal has been settled.
     function getProposal(uint256 _proposalId)
         external
         view
@@ -282,6 +314,10 @@ contract CampaignManager {
         return (p.campaignId, p.amount, p.proofCID, p.yesVotes, p.noVotes, p.deadline, p.executed);
     }
 
+    /// @notice Current tally for a proposal, in raw units (VOTE_SCALE = 1 whole vote).
+    /// @param _proposalId Id of an existing proposal.
+    /// @return yesVotes Voting power in favour.
+    /// @return noVotes Voting power against.
     function getVotes(uint256 _proposalId) external view returns (uint256 yesVotes, uint256 noVotes) {
         require(_proposalId < proposals.length, "Invalid proposal ID");
         Proposal storage p = proposals[_proposalId];
@@ -290,20 +326,20 @@ contract CampaignManager {
 
     // ------------------------------------------------------------------ voting
 
-    /**
-     * @notice Voting power for a given total donation: sqrt(donation), capped.
-     * @dev Computed on wei, so 1 ETH => 1e9 (= 1 whole vote), 4 ETH => 2 votes, >=100 ETH => 10 votes (cap).
-     */
+    /// @notice Voting power for a given total donation: sqrt(donation) in wei, capped at MAX_VOTING_POWER.
+    /// @dev 1 ETH => 1e9 (one whole vote), 4 ETH => 2e9, 100 ETH or more => 10e9 (the cap).
+    /// @param _donation Total wei donated by one address to one campaign.
+    /// @return power Voting power in raw units.
     function votingPowerOf(uint256 _donation) public pure returns (uint256 power) {
         power = _sqrt(_donation);
         if (power > MAX_VOTING_POWER) power = MAX_VOTING_POWER;
     }
 
-    /**
-     * @dev Donors vote once per proposal. Excluded:
-     *      - the campaign's own NGO (it cannot judge its own proposal);
-     *      - anyone whose latest donation is not strictly older than the proposal (no buying votes after the fact).
-     */
+    /// @notice Cast a yes/no vote on a proposal, once, with power derived from your donation.
+    /// @dev Excluded: the campaign's own NGO, and anyone whose latest donation is not strictly older than the proposal
+    ///      (no buying votes after the fact).
+    /// @param _proposalId Id of a proposal whose voting period is still open.
+    /// @param _support True to vote yes, false to vote no.
     function vote(uint256 _proposalId, bool _support) external {
         require(_proposalId < proposals.length, "Invalid proposal ID");
         Proposal storage p = proposals[_proposalId];
@@ -330,11 +366,10 @@ contract CampaignManager {
 
     // --------------------------------------------------------------- challenge
 
-    /**
-     * @dev Flag a proposal as suspicious by staking at least as much as the NGO has locked.
-     *      If the proposal is rejected, the challenger wins the NGO's slashed collateral plus their own stake back.
-     *      If it passes, the challenger's stake is forfeited to the NGO. If it expires without quorum, it is refunded.
-     */
+    /// @notice Flag a proposal as suspicious by staking at least as much as the NGO locked. One challenge per proposal.
+    /// @dev Rejected: the challenger wins the NGO's slashed collateral plus their own stake. Approved: the challenger's
+    ///      stake is forfeited to the NGO. Quorum missed: the stake is refunded.
+    /// @param _proposalId Id of a proposal that is unexecuted, unchallenged and within the challenge window.
     function challengeProposal(uint256 _proposalId) external payable {
         require(_proposalId < proposals.length, "Invalid proposal ID");
         Proposal storage p = proposals[_proposalId];
@@ -354,16 +389,10 @@ contract CampaignManager {
 
     // --------------------------------------------------------------- execution
 
-    /**
-     * @dev Settle a proposal after its voting period. Callable by anyone. Exactly one outcome:
-     *
-     *  | outcome                | NGO receives            | NGO collateral              | challenger (if any)              |
-     *  |------------------------|-------------------------|-----------------------------|----------------------------------|
-     *  | quorum not met         | nothing                 | returned                    | stake refunded                   |
-     *  | approved (yes > no)    | the requested amount    | returned                    | stake forfeited to the NGO       |
-     *  | rejected (yes <= no)   | nothing                 | slashed -> challenger,      | collateral + own stake            |
-     *  |                        |                         |   or back into the pool     |                                  |
-     */
+    /// @notice Settle a proposal after its voting period ends. Callable by anyone, exactly once.
+    /// @dev Outcome: quorum missed => unwound; yes > no => approved and paid; otherwise rejected and collateral slashed.
+    ///      Payments that a recipient refuses are parked in pendingWithdrawals. See docs/ARCHITECTURE.md for the outcome table.
+    /// @param _proposalId Id of a proposal whose voting period has ended.
     function executeProposal(uint256 _proposalId) external {
         require(_proposalId < proposals.length, "Invalid proposal ID");
         Proposal storage p = proposals[_proposalId];

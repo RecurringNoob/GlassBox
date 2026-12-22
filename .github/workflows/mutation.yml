@@ -1,0 +1,19 @@
+name: Mutation testing
+
+# Re-introduces 17 known bugs one at a time; every one must make the test suite fail.
+# Slow (it recompiles and re-tests per mutant), so it runs weekly and on demand rather than on every push.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+jobs:
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+      - run: python3 tools/mutation_test.py

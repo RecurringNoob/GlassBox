@@ -23,15 +23,15 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@v1
       - run: forge fmt --check
       - run: forge build --sizes
-      # The "ci" profile runs 2000 fuzz runs and 512 x 128 invariant sequences.
+      # The "ci" profile runs 2000 fuzz runs and 1024 x 64 invariant sequences.
       - run: forge test -vvv
         env:
           FOUNDRY_PROFILE: ci
       - name: Coverage
         run: forge coverage --report summary --no-match-coverage "test|script|lib"
 
-  abi-sync:
-    name: ABI matches compiled contract
+  sync:
+    name: ABIs and docs match the compiled contract
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,6 +49,10 @@ jobs:
         working-directory: frontend
       # Fails if the hand-written ABIs in the frontend or backend drift from the real contract.
       - run: node frontend/scripts/check-abi.mjs frontend/src/config/contract.ts backend/src/abi.ts
+      # Fails if docs/CONTRACT_REFERENCE.md is stale (it is generated from the compiled contract).
+      - run: node tools/gen-contract-reference.mjs --check
+      # Fails on any broken relative link or anchor in the Markdown docs.
+      - run: node tools/check-links.mjs
 
   frontend:
     name: Frontend (lint, build)

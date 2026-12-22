@@ -752,3 +752,42 @@ contract FuzzTests is Test {
         assertLt(h.votingPowerOf(2 * d), 2 * h.votingPowerOf(d));
     }
 }
+
+// =============================================================================
+//  Quorum boundary: exactly at quorum counts, one raw unit below does not
+// =============================================================================
+contract QuorumBoundaryTests is CampaignManagerBase {
+    function _run(uint256 donation) internal returns (uint256 id, uint256 pid) {
+        id = _campaign();
+        _donate(donor1, id, donation);
+        _stake(ngo, 1 ether);
+        pid = _propose(id, 1 ether);
+        _vote(donor1, pid, true);
+        _endVoting(pid);
+    }
+
+    function test_exactlyAtQuorumCounts() public {
+        // 25 ETH -> sqrt = 5e9 raw votes == quorum (5 whole votes)
+        (uint256 id, uint256 pid) = _run(25 ether);
+        (uint256 yes,) = m.getVotes(pid);
+        assertEq(yes, m.quorum(), "tally is exactly the quorum");
+
+        uint256 before = ngo.balance;
+        m.executeProposal(pid);
+        assertEq(ngo.balance - before, 1 ether, "approved: quorum is inclusive");
+        assertEq(m.campaignWithdrawn(id), 1 ether);
+    }
+
+    function test_oneRawUnitBelowQuorumExpires() public {
+        // 25 ETH - 1 wei -> floor(sqrt) = 5e9 - 1 raw votes, one below quorum
+        (uint256 id, uint256 pid) = _run(25 ether - 1);
+        (uint256 yes,) = m.getVotes(pid);
+        assertEq(yes, m.quorum() - 1);
+
+        uint256 before = ngo.balance;
+        m.executeProposal(pid);
+        assertEq(ngo.balance, before, "expired: nothing paid");
+        assertEq(m.campaignWithdrawn(id), 0);
+        assertEq(m.availableFunds(id), 25 ether - 1, "funds released back to the pool");
+    }
+}
