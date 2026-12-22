@@ -1,7 +1,20 @@
 import React, { useState } from 'react';
-import { useWeb3 } from '../context/Web3Context';
+import { useWeb3 } from '../context/web3';
 import { ethers } from 'ethers';
+import { VOTE_DECIMALS } from '../config/contract';
+import { getErrorMessage } from '../lib/errors';
 import './Admin.css';
+
+interface ProposalInfo {
+  campaignId: string;
+  amount: string;
+  yesVotes: string;
+  noVotes: string;
+  deadline: string;
+  executed: boolean;
+  proofCID: string;
+  challenged: boolean;
+}
 
 const Admin: React.FC = () => {
   const { contract, account } = useWeb3();
@@ -12,11 +25,7 @@ const Admin: React.FC = () => {
   const [campaignTitle, setCampaignTitle] = useState('');
   const [campaignGoal, setCampaignGoal] = useState('');
 
-  const [stakeAmount, setStakeAmount] = useState('');
-
-  const [propCampaignId, setPropCampaignId] = useState('');
-  const [propAmount, setPropAmount] = useState('');
-  const [propCID, setPropCID] = useState('');
+  const [withdrawAmount, setWithdrawAmount] = useState('');
 
   const [votePropId, setVotePropId] = useState('');
   const [voteSupport, setVoteSupport] = useState(true);
@@ -28,9 +37,9 @@ const Admin: React.FC = () => {
 
   // View Proposal states
   const [viewPropId, setViewPropId] = useState('');
-  const [propInfo, setPropInfo] = useState<any>(null);
+  const [propInfo, setPropInfo] = useState<ProposalInfo | null>(null);
 
-  const executeTx = async (action: () => Promise<any>, successMsg: string) => {
+  const executeTx = async (action: () => Promise<ethers.ContractTransactionResponse>, successMsg: string) => {
     if (!contract || !account) {
       setMessage("Error: Please connect your MetaMask wallet first.");
       return;
@@ -42,9 +51,9 @@ const Admin: React.FC = () => {
       setMessage(`Waiting for confirmation... Tx Hash: ${tx.hash.substring(0, 15)}...`);
       await tx.wait();
       setMessage(`Success: ${successMsg}`);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
-      setMessage(`Error: ${err.reason || err.shortMessage || err.message}`);
+      setMessage(`Error: ${getErrorMessage(err)}`);
     } finally {
       setLoading(false);
     }
@@ -60,17 +69,17 @@ const Admin: React.FC = () => {
       setPropInfo({
         campaignId: data.campaignId.toString(),
         amount: ethers.formatEther(data.amount),
-        yesVotes: data.yesVotes.toString(),
-        noVotes: data.noVotes.toString(),
+        yesVotes: ethers.formatUnits(data.yesVotes, VOTE_DECIMALS),
+        noVotes: ethers.formatUnits(data.noVotes, VOTE_DECIMALS),
         deadline: new Date(Number(data.deadline) * 1000).toLocaleString(),
         executed: data.executed,
         proofCID: data.proofCID,
         challenged: data.challenged
       });
       setMessage("Proposal info fetched successfully!");
-    } catch (err: any) {
+    } catch (err: unknown) {
       setPropInfo(null);
-      setMessage(`Error: ${err.reason || err.message}`);
+      setMessage(`Error: ${getErrorMessage(err)}`);
     } finally {
       setLoading(false);
     }
@@ -137,7 +146,7 @@ const Admin: React.FC = () => {
 
         {/* 3. Vote */}
         <div className="card admin-card">
-          <h3>4. Vote on Proposal</h3>
+          <h3>3. Vote on Proposal</h3>
           <p className="text-muted">Donors: Use your Quadratic Voting power.</p>
           <input type="number" placeholder="Proposal ID" value={votePropId} onChange={e => setVotePropId(e.target.value)} className="admin-input" />
           <select value={voteSupport ? 'yes' : 'no'} onChange={e => setVoteSupport(e.target.value === 'yes')} className="admin-input">
@@ -150,9 +159,9 @@ const Admin: React.FC = () => {
           </button>
         </div>
 
-        {/* 5. Challenge */}
+        {/* 4. Challenge */}
         <div className="card admin-card">
-          <h3>5. Challenge Proposal</h3>
+          <h3>4. Challenge Proposal</h3>
           <p className="text-muted">Anyone: Stake ETH to flag a suspicious proposal.</p>
           <input type="number" placeholder="Proposal ID" value={challengePropId} onChange={e => setChallengePropId(e.target.value)} className="admin-input" />
           <input type="number" placeholder="Stake Amount (ETH)" value={challengeAmount} onChange={e => setChallengeAmount(e.target.value)} className="admin-input" />
@@ -162,14 +171,28 @@ const Admin: React.FC = () => {
           </button>
         </div>
 
-        {/* 6. Execute */}
+        {/* 5. Execute */}
         <div className="card admin-card">
-          <h3>6. Execute Proposal</h3>
+          <h3>5. Execute Proposal</h3>
           <p className="text-muted">Anyone: Finalize the vote after the deadline.</p>
           <input type="number" placeholder="Proposal ID" value={execPropId} onChange={e => setExecPropId(e.target.value)} className="admin-input" />
           <button className="btn btn-primary full-width-btn" disabled={loading} 
             onClick={() => executeTx(() => contract!.executeProposal(Number(execPropId)), "Proposal Executed!")}>
             Execute Proposal
+          </button>
+        </div>
+        {/* 6. Withdraw */}
+        <div className="card admin-card">
+          <h3>6. Withdraw Collateral</h3>
+          <p className="text-muted">NGOs: take back stake that is not locked in a live proposal, or claim payouts that could not be sent directly.</p>
+          <input type="number" step="0.0001" placeholder="Amount (ETH)" value={withdrawAmount} onChange={e => setWithdrawAmount(e.target.value)} className="admin-input" />
+          <button className="btn btn-primary full-width-btn" disabled={loading}
+            onClick={() => executeTx(() => contract!.withdrawStake(ethers.parseEther(withdrawAmount || '0')), "Stake withdrawn!")}>
+            Withdraw Stake
+          </button>
+          <button className="btn btn-primary full-width-btn" style={{marginTop: '0.5rem'}} disabled={loading}
+            onClick={() => executeTx(() => contract!.withdrawPending(), "Pending payout claimed!")}>
+            Claim Pending Payout
           </button>
         </div>
       </div>

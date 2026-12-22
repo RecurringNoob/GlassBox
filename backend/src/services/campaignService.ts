@@ -1,112 +1,103 @@
 import { ethers } from 'ethers';
-import { contract } from '../config/ethers';
+import { TtlCache } from '../cache';
+
+/** Whole votes are stored on-chain scaled by 1e9 (CampaignManager.VOTE_SCALE). */
+const VOTE_DECIMALS = 9;
+
+/** The subset of ethers.Contract this service needs; lets tests inject a fake. */
+export interface ReadableContract {
+  campaignCount(): Promise<bigint>;
+  getCampaign(id: number): Promise<{ ngo: string; title: string; goal: bigint; raised: bigint; active: boolean }>;
+  availableFunds(id: number): Promise<bigint>;
+  proposalCount(): Promise<bigint>;
+  proposals(id: number): Promise<{
+    campaignId: bigint; amount: bigint; proofCID: string; yesVotes: bigint; noVotes: bigint;
+    deadline: bigint; executed: boolean; stakeAmount: bigint; challenged: boolean; createdAt: bigint;
+  }>;
+  votingPeriod(): Promise<bigint>;
+  challengeWindow(): Promise<bigint>;
+  quorum(): Promise<bigint>;
+}
+
+export class NotFoundError extends Error {}
 
 export class CampaignService {
-  /**
-   * Create a new campaign
-   * @param title Campaign title
-   * @param goalInEth Goal amount in ETH
-   * @returns Transaction receipt
-   */
-  static async createCampaign(title: string, goalInEth: string) {
-    const goalInWei = ethers.parseEther(goalInEth.toString());
-    const tx = await contract.createCampaign(title, goalInWei);
-    return await tx.wait(); // Wait for 1 confirmation
+  private cache: TtlCache;
+
+  constructor(private contract: ReadableContract, cacheTtlMs: number) {
+    this.cache = new TtlCache(cacheTtlMs);
   }
 
-  /**
-   * Donate ETH to an existing campaign
-   * @param campaignId ID of the campaign
-   * @param amountInEth Amount to donate in ETH
-   * @returns Transaction receipt
-   */
-  static async donateToCampaign(campaignId: number, amountInEth: string) {
-    const amountInWei = ethers.parseEther(amountInEth.toString());
-    const tx = await contract.donate(campaignId, { value: amountInWei });
-    return await tx.wait();
+  async getParameters() {
+    return this.cache.get('params', async () => {
+      const [votingPeriod, challengeWindow, quorum] = await Promise.all([
+        this.contract.votingPeriod(), this.contract.challengeWindow(), this.contract.quorum(),
+      ]);
+      return {
+        votingPeriodSeconds: Number(votingPeriod),
+        challengeWindowSeconds: Number(challengeWindow),
+        quorumVotes: ethers.formatUnits(quorum, VOTE_DECIMALS),
+      };
+    });
   }
 
-  /**
-   * Get campaign details
-   * @param campaignId ID of the campaign
-   * @returns Formatted campaign details object
-   */
-  static async getCampaign(campaignId: number) {
-    const campaign = await contract.getCampaign(campaignId);
-    
-    return {
-      ngo: campaign.ngo,
-      title: campaign.title,
-      goal: ethers.formatEther(campaign.goal),
-      raised: ethers.formatEther(campaign.raised),
-      active: campaign.active
-    };
+  async getCampaign(id: number) {
+    return this.cache.get(`campaign:${id}`, async () => {
+      const count = Number(await this.contract.campaignCount());
+      if (id < 1 || id > count) throw new NotFoundError(`Campaign ${id} does not exist`);
+      const [c, available] = await Promise.all([this.contract.getCampaign(id), this.contract.availableFunds(id)]);
+      return {
+        id,
+        ngo: c.ngo,
+        title: c.title,
+        goal: ethers.formatEther(c.goal),
+        raised: ethers.formatEther(c.raised),
+        availableToRequest: ethers.formatEther(available),
+        active: c.active,
+      };
+    });
   }
 
-  /**
-   * Create a withdrawal proposal
-   * @param campaignId ID of the campaign
-   * @param amountInEth Amount requested in ETH
-   * @param proofCID IPFS CID containing proof
-   * @returns Transaction receipt
-   */
-  static async createProposal(campaignId: number, amountInEth: string, proofCID: string) {
-    const amountInWei = ethers.parseEther(amountInEth.toString());
-    const tx = await contract.createProposal(campaignId, amountInWei, proofCID);
-    return await tx.wait();
+  async listCampaigns() {
+    return this.cache.get('campaigns', async () => {
+      const count = Number(await this.contract.campaignCount());
+      const ids = Array.from({ length: count }, (_, i) => i + 1);
+      return Promise.all(ids.map(id => this.getCampaign(id)));
+    });
   }
 
-  /**
-   * Get proposal details
-   * @param proposalId ID of the proposal
-   * @returns Formatted proposal details
-   */
-  static async getProposal(proposalId: number) {
-    const proposal = await contract.getProposal(proposalId);
-    return {
-      campaignId: Number(proposal.campaignId),
-      amount: ethers.formatEther(proposal.amount),
-      proofCID: proposal.proofCID,
-      yesVotes: Number(proposal.yesVotes),
-      noVotes: Number(proposal.noVotes),
-      deadline: Number(proposal.deadline),
-      executed: proposal.executed
-    };
+  async getProposal(id: number) {
+    return this.cache.get(`proposal:${id}`, async () => {
+      const count = Number(await this.contract.proposalCount());
+      if (id < 0 || id >= count) throw new NotFoundError(`Proposal ${id} does not exist`);
+      const p = await this.contract.proposals(id);
+      const deadline = Number(p.deadline);
+      return {
+        id,
+        campaignId: Number(p.campaignId),
+        amount: ethers.formatEther(p.amount),
+        proofCID: p.proofCID,
+        yesVotes: ethers.formatUnits(p.yesVotes, VOTE_DECIMALS),
+        noVotes: ethers.formatUnits(p.noVotes, VOTE_DECIMALS),
+        deadline,
+        votingOpen: !p.executed && Date.now() / 1000 < deadline,
+        executed: p.executed,
+        challenged: p.challenged,
+        lockedCollateral: ethers.formatEther(p.stakeAmount),
+      };
+    });
   }
 
-  /**
-   * Execute a proposal
-   * @param proposalId ID of the proposal
-   * @returns Transaction receipt
-   */
-  static async executeProposal(proposalId: number) {
-    const tx = await contract.executeProposal(proposalId);
-    return await tx.wait();
+  async listProposals() {
+    return this.cache.get('proposals', async () => {
+      const count = Number(await this.contract.proposalCount());
+      return Promise.all(Array.from({ length: count }, (_, i) => this.getProposal(i)));
+    });
   }
+}
 
-  /**
-   * Deposit stake as an NGO
-   */
-  static async depositStake(amountInEth: string) {
-    const amountInWei = ethers.parseEther(amountInEth);
-    const tx = await contract.depositStake({ value: amountInWei });
-    return await tx.wait();
-  }
-
-  /**
-   * Challenge a proposal
-   */
-  static async challengeProposal(proposalId: number, amountInEth: string) {
-    const amountInWei = ethers.parseEther(amountInEth);
-    const tx = await contract.challengeProposal(proposalId, { value: amountInWei });
-    return await tx.wait();
-  }
-
-  /**
-   * Vote on a proposal
-   */
-  static async vote(proposalId: number, support: boolean) {
-    const tx = await contract.vote(proposalId, support);
-    return await tx.wait();
-  }
+/** Build the real ethers-backed contract. Provider only: this server holds no keys and cannot send transactions. */
+export function createReadContract(rpcUrl: string, address: string, abi: readonly string[]): ReadableContract {
+  const provider = new ethers.JsonRpcProvider(rpcUrl);
+  return new ethers.Contract(address, abi, provider) as unknown as ReadableContract;
 }

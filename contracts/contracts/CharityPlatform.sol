@@ -21,15 +21,7 @@ contract CharityPlatform {
     function createCampaign(string memory _title, string memory _description, uint256 _goal) public {
         require(_goal > 0, "Goal must be greater than 0");
         campaignCount++;
-        campaigns[campaignCount] = Campaign(
-            campaignCount,
-            payable(msg.sender),
-            _title,
-            _description,
-            _goal,
-            0,
-            false
-        );
+        campaigns[campaignCount] = Campaign(campaignCount, payable(msg.sender), _title, _description, _goal, 0, false);
         emit CampaignCreated(campaignCount, msg.sender, _title, _goal);
     }
 

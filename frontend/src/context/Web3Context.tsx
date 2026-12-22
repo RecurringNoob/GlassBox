@@ -1,85 +1,73 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ethers } from 'ethers';
 import { CONTRACT_ADDRESS, campaignManagerABI } from '../config/contract';
+import { getErrorMessage } from '../lib/errors';
+import { Web3Context } from './web3';
 
-declare global {
-  interface Window {
-    ethereum: any;
-  }
-}
-
-interface Web3ContextType {
-  account: string | null;
-  contract: ethers.Contract | null;
-  readOnlyContract: ethers.Contract | null;
-  connectWallet: () => Promise<void>;
-  isLoading: boolean;
-  error: string | null;
-}
-
-const Web3Context = createContext<Web3ContextType>({} as Web3ContextType);
-
-export const Web3Provider: React.FC<{children: React.ReactNode}> = ({ children }) => {
+export const Web3Provider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [account, setAccount] = useState<string | null>(null);
   const [contract, setContract] = useState<ethers.Contract | null>(null);
-  const [readOnlyContract, setReadOnlyContract] = useState<ethers.Contract | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Initialize read-only contract on load
-  useEffect(() => {
-    if (window.ethereum) {
+  // Derived, not state: a provider-backed contract for reads, available before connecting a wallet.
+  const readOnlyContract = useMemo(() => {
+    if (!window.ethereum || !CONTRACT_ADDRESS) return null;
+    return new ethers.Contract(CONTRACT_ADDRESS, campaignManagerABI, new ethers.BrowserProvider(window.ethereum));
+  }, []);
+
+  const connectWallet = useCallback(async () => {
+    if (!window.ethereum) {
+      setError('MetaMask not found. Install it to use this dApp.');
+      return;
+    }
+    try {
+      setIsLoading(true);
+      setError(null);
       const provider = new ethers.BrowserProvider(window.ethereum);
-      setReadOnlyContract(new ethers.Contract(CONTRACT_ADDRESS, campaignManagerABI, provider));
-      
-      // Auto-connect if permission already granted
-      provider.listAccounts().then(accounts => {
-        if (accounts.length > 0) {
-          connectWallet();
-        }
-      });
+      await provider.send('eth_requestAccounts', []);
+      const signer = await provider.getSigner();
+      setAccount(await signer.getAddress());
+      setContract(new ethers.Contract(CONTRACT_ADDRESS, campaignManagerABI, signer));
+    } catch (err: unknown) {
+      console.error(err);
+      setError(getErrorMessage(err, 'Failed to connect to MetaMask'));
+    } finally {
+      setIsLoading(false);
     }
   }, []);
 
-  const connectWallet = async () => {
-    if (typeof window.ethereum !== 'undefined') {
-      try {
-        setIsLoading(true);
-        setError(null);
-        
-        const provider = new ethers.BrowserProvider(window.ethereum);
-        await provider.send("eth_requestAccounts", []);
-        const signer = await provider.getSigner();
-        const address = await signer.getAddress();
-        
-        const contractInstance = new ethers.Contract(CONTRACT_ADDRESS, campaignManagerABI, signer);
-        
-        setAccount(address);
-        setContract(contractInstance);
-      } catch (err: any) {
-        console.error(err);
-        setError(err.message || "Failed to connect to MetaMask");
-      } finally {
-        setIsLoading(false);
-      }
-    } else {
-      setError("Please install MetaMask to use this dApp");
-      alert("Please install MetaMask!");
-    }
-  };
-
-  // Listen for account changes
+  // Silently reconnect if the site was already authorised in a previous session.
   useEffect(() => {
-    if (window.ethereum) {
-      window.ethereum.on('accountsChanged', (accounts: string[]) => {
-        if (accounts.length > 0) {
-           window.location.reload();
-        } else {
-          setAccount(null);
-          setContract(null);
-        }
-      });
-    }
+    const eth = window.ethereum;
+    if (!eth) return;
+    let cancelled = false;
+    new ethers.BrowserProvider(eth).listAccounts().then(accounts => {
+      if (!cancelled && accounts.length > 0) void connectWallet();
+    });
+    return () => { cancelled = true; };
+  }, [connectWallet]);
+
+  // React to wallet changes, and clean the listeners up.
+  useEffect(() => {
+    const eth = window.ethereum;
+    if (!eth) return;
+    const onAccountsChanged = (accounts: string[]) => {
+      if (accounts.length > 0) {
+        window.location.reload();
+      } else {
+        setAccount(null);
+        setContract(null);
+      }
+    };
+    // Switching network invalidates every cached contract/provider object, so reload.
+    const onChainChanged = () => window.location.reload();
+    eth.on('accountsChanged', onAccountsChanged);
+    eth.on('chainChanged', onChainChanged);
+    return () => {
+      eth.removeListener('accountsChanged', onAccountsChanged);
+      eth.removeListener('chainChanged', onChainChanged);
+    };
   }, []);
 
   return (
@@ -88,5 +76,3 @@ export const Web3Provider: React.FC<{children: React.ReactNode}> = ({ children }
     </Web3Context.Provider>
   );
 };
-
-export const useWeb3 = () => useContext(Web3Context);

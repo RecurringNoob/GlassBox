@@ -1,14 +1,25 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { useWeb3 } from '../context/Web3Context';
+import { useWeb3 } from '../context/web3';
 import { ethers } from 'ethers';
+import { getErrorMessage } from '../lib/errors';
+
+interface CampaignView {
+  id: number;
+  ngo: string;
+  title: string;
+  goal: string;
+  raised: string;
+  active: boolean;
+}
 
 const CampaignDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const { contract, readOnlyContract, account } = useWeb3();
   const activeContract = contract || readOnlyContract;
   
-  const [campaign, setCampaign] = useState<any>(null);
+  const [campaign, setCampaign] = useState<CampaignView | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   
   const [donationAmount, setDonationAmount] = useState('');
@@ -22,28 +33,31 @@ const CampaignDetails: React.FC = () => {
   const [ngoTxStatus, setNgoTxStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [ngoTxMessage, setNgoTxMessage] = useState('');
 
-  const fetchCampaign = useCallback(async () => {
-    if (!activeContract || !id) return;
-    try {
-      const c = await activeContract.getCampaign(id);
-      setCampaign({
-        id: Number(id),
-        ngo: c.ngo,
-        title: c.title,
-        goal: ethers.formatEther(c.goal),
-        raised: ethers.formatEther(c.raised),
-        active: c.active
-      });
-    } catch (err) {
-      console.error("Failed to fetch campaign details", err);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [activeContract, id]);
-
+  // Fetch inside the effect (with a cancellation guard) instead of a callback that sets state;
+  // bump `refreshKey` to re-fetch after a transaction.
   useEffect(() => {
-    fetchCampaign();
-  }, [fetchCampaign]);
+    if (!activeContract || !id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const c = await activeContract.getCampaign(id);
+        if (cancelled) return;
+        setCampaign({
+          id: Number(id),
+          ngo: c.ngo,
+          title: c.title,
+          goal: ethers.formatEther(c.goal),
+          raised: ethers.formatEther(c.raised),
+          active: c.active
+        });
+      } catch (err) {
+        console.error("Failed to fetch campaign details", err);
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [activeContract, id, refreshKey]);
 
   const handleDonate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,12 +82,12 @@ const CampaignDetails: React.FC = () => {
       setDonationAmount('');
       
       // Refresh campaign data immediately
-      fetchCampaign();
+      setRefreshKey(k => k + 1);
       
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
       setTxStatus('error');
-      setTxMessage(err.reason || err.message || "Donation failed");
+      setTxMessage(getErrorMessage(err, "Donation failed"));
     }
   };
 
@@ -83,7 +97,7 @@ const CampaignDetails: React.FC = () => {
   const progress = Math.min((Number(campaign.raised) / Number(campaign.goal)) * 100, 100) || 0;
   const isCreator = account && campaign.ngo && account.toLowerCase() === campaign.ngo.toLowerCase();
 
-  const executeNgoTx = async (action: () => Promise<any>, successMsg: string) => {
+  const executeNgoTx = async (action: () => Promise<ethers.ContractTransactionResponse>, successMsg: string) => {
     if (!contract || !account) return;
     setNgoTxStatus('loading');
     setNgoTxMessage('Waiting for MetaMask approval...');
@@ -93,10 +107,11 @@ const CampaignDetails: React.FC = () => {
       await tx.wait();
       setNgoTxStatus('success');
       setNgoTxMessage(`Success: ${successMsg}`);
-    } catch (err: any) {
+      setRefreshKey(k => k + 1);
+    } catch (err: unknown) {
       console.error(err);
       setNgoTxStatus('error');
-      setNgoTxMessage(err.reason || err.shortMessage || err.message || "Transaction failed");
+      setNgoTxMessage(getErrorMessage(err));
     }
   };
 
@@ -120,7 +135,7 @@ const CampaignDetails: React.FC = () => {
             </ul>
           </div>
 
-          {isCreator && (
+          {isCreator && contract && (
             <div style={{marginTop: '2rem', padding: '1.5rem', background: 'rgba(37, 99, 235, 0.05)', border: '1px solid var(--primary)', borderRadius: '8px'}}>
               <h3 style={{color: 'var(--primary)', marginBottom: '1rem'}}>NGO Control Panel</h3>
               
@@ -142,6 +157,14 @@ const CampaignDetails: React.FC = () => {
                   <button className="btn btn-primary" onClick={() => executeNgoTx(() => contract.createProposal(Number(id), ethers.parseEther(propAmount.toString()), propCID), "Proposal Created!")}>Create Proposal</button>
                 </div>
               </div>
+
+              {campaign.active && (
+                <div style={{marginTop: '1.5rem'}}>
+                  <h4>Close Campaign</h4>
+                  <p className="text-muted" style={{fontSize: '0.9rem', marginBottom: '0.5rem'}}>Stop accepting donations. Funds already raised can still be requested through proposals.</p>
+                  <button className="btn btn-primary" onClick={() => executeNgoTx(() => contract.closeCampaign(Number(id)), "Campaign closed!")}>Close to new donations</button>
+                </div>
+              )}
 
               {ngoTxStatus === 'error' && <div style={{ color: '#ef4444', fontSize: '0.9rem', marginTop: '1rem' }}>{ngoTxMessage}</div>}
               {ngoTxStatus === 'success' && <div style={{ color: '#10b981', fontSize: '0.9rem', marginTop: '1rem' }}>{ngoTxMessage}</div>}

@@ -18,9 +18,17 @@ contract CharityPlatformTest is Test {
     function testCreateCampaign() public {
         vm.prank(ngo);
         platform.createCampaign("Test Charity", "Helping people", 5 ether);
-        
-        (uint256 id, address rNgo, string memory title, string memory desc, uint256 goal, uint256 raised, bool isComplete) = platform.campaigns(1);
-        
+
+        (
+            uint256 id,
+            address rNgo,
+            string memory title,
+            string memory desc,
+            uint256 goal,
+            uint256 raised,
+            bool isComplete
+        ) = platform.campaigns(1);
+
         assertEq(id, 1);
         assertEq(rNgo, ngo);
         assertEq(title, "Test Charity");
@@ -32,31 +40,31 @@ contract CharityPlatformTest is Test {
 
     function testDonatePlatform() public {
         testCreateCampaign();
-        
+
         vm.prank(donor);
         platform.donate{value: 2 ether}(1);
-        
+
         (,,,,, uint256 raised, bool isComplete) = platform.campaigns(1);
-        
+
         assertEq(raised, 2 ether);
         assertFalse(isComplete);
     }
 
     function testDonateCompleteGoal() public {
         testCreateCampaign();
-        
+
         vm.prank(donor);
         platform.donate{value: 5 ether}(1);
-        
+
         (,,,,, uint256 raised, bool isComplete) = platform.campaigns(1);
-        
+
         assertEq(raised, 5 ether);
         assertTrue(isComplete); // Goal met, should auto-complete!
     }
 
     function test_RevertDonateToCompletedCampaign() public {
         testDonateCompleteGoal();
-        
+
         // This should fail because the campaign is already marked complete
         vm.expectRevert("Campaign is already complete");
         vm.prank(donor);
@@ -65,7 +73,7 @@ contract CharityPlatformTest is Test {
 
     function test_RevertDonateZeroAmount() public {
         testCreateCampaign();
-        
+
         vm.expectRevert("Donation amount must be greater than 0");
         vm.prank(donor);
         platform.donate{value: 0}(1);

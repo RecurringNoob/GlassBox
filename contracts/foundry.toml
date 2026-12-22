@@ -1,7 +1,24 @@
 [profile.default]
 src = "contracts"
+test = "test"
 out = "out"
-libs = ["node_modules", "lib"]
-remappings = ["hardhat/=node_modules/hardhat/"]
+libs = ["lib"]
+solc_version = "0.8.28"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
 
-# See more config options https://github.com/foundry-rs/foundry/blob/master/crates/config/README.md#all-options
+[fuzz]
+runs = 512
+
+[invariant]
+runs = 256
+depth = 64
+fail_on_revert = false
+
+[profile.ci]
+[profile.ci.fuzz]
+runs = 2000
+[profile.ci.invariant]
+runs = 512
+depth = 128

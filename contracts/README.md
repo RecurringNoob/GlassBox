@@ -1,66 +1,36 @@
-## Foundry
+# GlassBox contracts
 
-**Foundry is a blazing fast, portable and modular toolkit for Ethereum application development written in Rust.**
+Foundry project. Solidity 0.8.28, EVM `cancun`.
 
-Foundry consists of:
-
-- **Forge**: Ethereum testing framework (like Truffle, Hardhat and DappTools).
-- **Cast**: Swiss army knife for interacting with EVM smart contracts, sending transactions and getting chain data.
-- **Anvil**: Local Ethereum node, akin to Ganache, Hardhat Network.
-- **Chisel**: Fast, utilitarian, and verbose solidity REPL.
-
-## Documentation
-
-https://book.getfoundry.sh/
-
-## Usage
-
-### Build
-
-```shell
-$ forge build
+```bash
+git submodule update --init      # forge-std (skip if you cloned with --recurse-submodules)
+forge build
+forge test                       # 55 tests: unit, reentrancy, fuzz, stateful invariants
+forge coverage --no-match-coverage "test|script|lib"
+FOUNDRY_PROFILE=ci forge test    # 2000 fuzz runs, 512 x 128 invariant sequences
+forge fmt
 ```
 
-### Test
+## Layout
 
-```shell
-$ forge test
+| Path | Purpose |
+|------|---------|
+| `contracts/CampaignManager.sol` | The DAO contract the app uses |
+| `contracts/CharityPlatform.sol` | Simple crowdfunding baseline (no governance), kept for comparison |
+| `test/CampaignManager.t.sol` | Unit and regression tests (one per audited bug) + fuzz tests |
+| `test/Invariants.t.sol` | Stateful fuzzing: `balance == liabilities`, no over-withdrawal |
+| `test/helpers/Actors.sol` | Test harness, ETH-rejecting receiver, re-entrant NGO |
+| `script/Deploy.s.sol` | Deployment (env-configurable windows) |
+
+## Deploy
+
+```bash
+cast wallet import deployer --interactive       # store the key in an encrypted keystore
+forge script script/Deploy.s.sol:Deploy \
+  --rpc-url $SEPOLIA_RPC_URL --account deployer --broadcast \
+  --verify --etherscan-api-key $ETHERSCAN_API_KEY
 ```
 
-### Format
+Short windows for a live demo: prefix with `VOTING_PERIOD=300 CHALLENGE_WINDOW=180 QUORUM_VOTES=2`.
 
-```shell
-$ forge fmt
-```
-
-### Gas Snapshots
-
-```shell
-$ forge snapshot
-```
-
-### Anvil
-
-```shell
-$ anvil
-```
-
-### Deploy
-
-```shell
-$ forge script script/Counter.s.sol:CounterScript --rpc-url <your_rpc_url> --private-key <your_private_key>
-```
-
-### Cast
-
-```shell
-$ cast <subcommand>
-```
-
-### Help
-
-```shell
-$ forge --help
-$ anvil --help
-$ cast --help
-```
+See [`docs/SECURITY.md`](../docs/SECURITY.md) and [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md).

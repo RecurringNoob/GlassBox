@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useWeb3 } from '../context/Web3Context';
+import { useWeb3 } from '../context/web3';
 import { ethers } from 'ethers';
+import { getErrorMessage } from '../lib/errors';
 
 const CreateCampaign: React.FC = () => {
   const { contract, account } = useWeb3();
@@ -32,9 +33,9 @@ const CreateCampaign: React.FC = () => {
       
       setStatus('success');
       setTimeout(() => navigate('/campaigns'), 2000);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
-      setErrorMsg(err.reason || err.message || "Transaction failed");
+      setErrorMsg(getErrorMessage(err));
       setStatus('error');
     }
   };
